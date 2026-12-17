@@ -1,6 +1,8 @@
 # Idrix — Implementation Plan
 
-**Version:** 0.1 · **Date:** 2026-10-21 · Companion to `PRD.md`. Requirement IDs (CORE-1, DES-4, …) refer to the PRD.
+> v0.3: also read `HUB_CATALOG.md` (Idrix Hub, phase table in its §7) and `PARITY_GAPS.md` (extra requirements from Claude Code's public docs; phase placement is in §4.2 below).
+
+**Version:** 0.2 · **Date:** 2026-10-24 · Companion to `PRD.md` and `CRAFT_PACK_AND_AGENTS.md`. Requirement IDs (CORE-1, DES-4, PACK-1, AGENT-3, …) refer to those documents.
 
 Build in phases. **Do not start a phase until the previous phase's acceptance checks pass.** Each phase ends with something you can run.
 
@@ -80,6 +82,18 @@ idrix/
 │  │  └─ sandbox.ts        # skills cannot widen permissions
 │  ├─ mcp/
 │  │  └─ client.ts
+│  ├─ packs/               # Craft Pack manager (PACK-1..9)
+│  │  ├─ manifest.ts       # load + validate packs/craft.json
+│  │  ├─ install.ts        # fetch at pinned ref, verify hash, store LICENSE, cache
+│  │  ├─ conductor.ts      # stage map, context budget, precedence, conflict log
+│  │  └─ extractor.ts      # Playwright → DESIGN.md / tokens (PACK-9)
+│  ├─ agents/              # the 5 agent patterns (AGENT-1..7)
+│  │  ├─ toolAgent.ts
+│  │  ├─ skillsAgent.ts
+│  │  ├─ sequential.ts
+│  │  ├─ humanInLoop.ts
+│  │  ├─ orchestrator.ts
+│  │  └─ router.ts
 │  ├─ design/
 │  │  ├─ brief.ts
 │  │  ├─ research.ts       # reference collection
@@ -98,6 +112,7 @@ idrix/
 │  │  └─ filters.ts
 │  └─ setup/
 │     └─ projectSetup.ts   # /setup
+├─ packs/craft.json        # Craft Pack manifest (19 items; pinned refs, hashes, licences)
 ├─ skills/                 # bundled skills (markdown)
 │  ├─ design-taste/SKILL.md
 │  ├─ frontend-design/SKILL.md
@@ -304,6 +319,63 @@ Each phase lists **Build**, **Done when** (acceptance checks), and the PRD IDs i
 
 ---
 
+### 4.1 Additions from `CRAFT_PACK_AND_AGENTS.md` (apply inside the phases above)
+
+| Phase | Add |
+|---|---|
+| 1 | **AGENT-1** Tool agent is the core loop (`agents/toolAgent.ts`) |
+| 2 | **AGENT-4** Human-in-the-loop gates (permissions, plan approval) in `agents/humanInLoop.ts`; `gates` setting (minimal, normal or strict) |
+| 4 | **PACK-1..4, PACK-7** manifest + pack manager (`idrix packs ...`), `idrix init` offers the pack with licences; **AGENT-2** Skills agent. Use **placeholder pins** until licence review |
+| 5–6 | Playwright MCP and Perplexity MCP as MCP presets; Perplexity marked optional (paid key) |
+| 7 | **PACK-5, PACK-6, PACK-9** conductor (stage map, `maxSkillBodies`, precedence), optional-item prompts, native extractor; **AGENT-3** Sequential chain for the design pipeline |
+| 8 | **AGENT-5** Orchestrator, **AGENT-6** Router (`/mode`), Superpowers-based `team-*` skills |
+| 10 | **PACK-8** A/B harness results; replace placeholder pins with real commit SHAs after licence review; update `THIRD_PARTY_NOTICES.md` |
+
+**Extra "Done when" checks**
+- Tampered pack download (hash mismatch) is rejected (PACK-3).
+- With all 19 items installed, loaded skill bodies never exceed `maxSkillBodies` (PACK-5).
+- A malicious pack item that asks for `bash(*)` still triggers the normal permission prompt (PACK-7).
+- Router sends 10 sample prompts to the expected pattern (AGENT-6).
+- A failed Sequential check retries, then escalates to a Human-in-the-loop gate (AGENT-3/4).
+- A/B harness shows which Craft Pack items actually improve results; disable the rest by default (PACK-8).
+
+---
+
+### 4.2 Additions from `PARITY_GAPS.md` (apply inside the phases above)
+
+| Phase | Add |
+|---|---|
+| 1 | UX-2 `/` and `@`, UX-3 image paste, PERM-7 (`-p` never hangs), HL-1 minimal |
+| 2 | PERM-1 (default, acceptEdits, plan, dontAsk), PERM-2 protected paths, PERM-3 rule syntax, PERM-4 plan approval, SESS-1 `/rewind`, SESS-2 `/compact`, MEM-1 scopes, CFG-1 settings layering |
+| 3 | CTX-1 `/context`, CTX-2 prompt-cache layout, CFG-2 `/model`, SESS-3 fork/rename/export, UX-6 `/doctor` `/status` `/help` |
+| 4 | SKILL-7..10, MEM-2/3/5, UX-1 shortcuts, UX-2 `!` |
+| 6 | MCP-4 |
+| 8 | AGT-1..4, SKILL-11 bundled commands, GIT-1, SESS-4 |
+| 10 | HOOK-2..7 (HOOK-6 trust gate ships with project hooks), HL-2..5, PLUG-2, PERM-5, UX-4/5, CFG-4, SESS-5 |
+| Post-v1 | PERM-1 `auto`/`bypass`, PERM-6, MEM-4, AGT-5, `/batch`, GIT-2, CFG-3, LOOP-1 |
+
+**Extra "Done when" checks:** see `PARITY_GAPS.md` §6 (rewind, protected paths, rule matching, hook trust gate, `!` shell injection, `--bare` determinism, cache-stable prefix, subagent limits).
+
+**Clean-room rule:** implement documented behavior only, with Idrix names. Never use leaked Claude Code source or prompts.
+
+---
+
+### 4.3 Additions from `HUB_CATALOG.md` (Idrix Hub)
+
+| Phase | Add |
+|---|---|
+| 4 | HUB-1, 3, 4, 5 (skills/agents/commands), 6, 7, 8: catalog index, search, reviewed install, adapters, licence tiers, safety scan, context budget |
+| 6 | HUB-2 `hub sync --all`, HUB-5 for MCPs |
+| 8 | HUB-5 for agents (needs AGT-1) |
+| 10 | HUB-5 hooks/settings (needs HOOK-6), HUB-9, 10, 11, 13, plugins via PLUG-2 |
+| 4 (also) | HUB-15 `--anthropic` set, HUB-16 sources.json, HUB-17 aitmpl command compatibility, HUB-18 upstream-first, HUB-19 third-party/GPL scan |
+| 10 (also) | HUB-20 official plugins via PLUG-2 |
+| Post-v1 | HUB-12 loops (after LOOP-1), HUB-14 sandboxes, LSP plugins |
+
+Hub items are never bundled in the npm package; they are fetched at a pinned commit on the user's machine. Repo layout: add `src/hub/` (catalog, classifier, adapters, lock) and `hub/source.json`.
+
+---
+
 ## 5. Testing strategy
 - **Unit (vitest):** permissions engine, config merge, skill loader, linter rules, scope guard, secret redaction, compaction.
 - **Integration:** agent loop against a **mock provider** that replays recorded tool-call transcripts (no network, no cost).
@@ -328,6 +400,7 @@ Each phase lists **Build**, **Done when** (acceptance checks), and the PRD IDs i
 - Keep tool outputs small (truncate, paginate) or small-context models fall over.
 - Never merge a skill/plugin feature without the sandbox test.
 - Re-check licences before bundling any third-party skill text.
+- Parity scope can swallow the schedule: P0/P1 items from `PARITY_GAPS.md` only before v1.0; the rest is post-v1.
 
 ---
 

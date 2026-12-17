@@ -1,7 +1,8 @@
 # Idrix — Product Requirements Document (PRD)
 
-**Version:** 0.1 (draft) · **Date:** 2026-10-21 · **Owner:** Idriss Manica Sesay
+**Version:** 0.3 (draft) · **Date:** 2026-11-09 · **Owner:** Idriss Manica Sesay
 **Status:** Planning complete, build not started
+**Companion docs:** `IMPLEMENTATION_PLAN.md`, `BUILD_PROMPT.md`, `CRAFT_PACK_AND_AGENTS.md` (Craft Pack of 19 built-in design/skill/MCP items + 5 agent patterns), `HUB_CATALOG.md` (Idrix Hub: import the whole claude-code-templates catalog, 2,002 items, with licence tiers), `PARITY_GAPS.md` (behaviors added after checking Claude Code's public docs: sessions, memory, permissions, hooks, subagents, headless, UX)
 
 > Idrix is a free, open-source, terminal-based AI coding agent that works with any model provider, ships with a built-in "dev team" workflow, and produces websites and apps that do **not** look AI-generated.
 
@@ -23,6 +24,8 @@ Idrix is a cross-platform CLI (`idrix`) that:
 4. Has a built-in **dev-team workflow** (brainstorm → plan → isolated build with subagents → TDD → review → verify).
 5. Has a **project setup** command and a **security review / audit** (opt-in, on the user's own code only).
 6. Supports **skills**, **MCP servers** and **plugins** so the community can extend it.
+7. Installs a **Craft Pack** on first run: 19 design, motion, 3D, process and MCP items that fix the "AI-generated UI" look (see `CRAFT_PACK_AND_AGENTS.md`).
+8. Runs on five built-in **agent patterns**: Tool agent, Skills agent, Sequential, Human-in-the-loop, Orchestrator, chosen automatically by a router.
 
 ### 1.3 Who it is for
 - **Primary:** Idriss and developers like him: students and freelancers (e.g. in Freetown) who build websites/apps for small-business clients, have limited budget, and want professional results.
@@ -90,20 +93,20 @@ Priority: **P0** = v1 must, **P1** = v1 should, **P2** = later.
 | CORE-1 | Agent loop: gather context → act with tools → verify → repeat until done or stopped | P0 | Given "add a /health route", agent reads project, edits file, runs test/build, reports result |
 | CORE-2 | Streaming output with live tool-call display | P0 | Tokens and tool calls render as they arrive |
 | CORE-3 | Interrupt (Esc/Ctrl+C) stops cleanly without corrupting files | P0 | Interrupt mid-edit leaves file either fully old or fully new |
-| CORE-4 | Headless mode: `idrix -p "prompt"` prints result and exits | P1 | Works in scripts/CI; exit code reflects success |
-| CORE-5 | Context management: auto-compact old turns when near context limit; per-model context size from config | P0 | 2-hour session on a 32k model keeps working |
+| CORE-4 | Headless mode: `idrix -p "prompt"` prints result and exits | P1 | Works in scripts/CI; exit code reflects success *(extended: HL-1..5)* |
+| CORE-5 | Context management: auto-compact old turns when near context limit; per-model context size from config | P0 | 2-hour session on a 32k model keeps working *(extended: SESS-2, CTX-1, CTX-2)* |
 | CORE-6 | Todo/task list tool the model updates during long tasks | P1 | User sees progress list |
-| CORE-7 | Project memory file `IDRIX.md` (always-loaded project notes); `/init` creates it | P1 | File content appears in system context |
+| CORE-7 | Project memory file `IDRIX.md` (always-loaded project notes); `/init` creates it | P1 | File content appears in system context *(extended: MEM-1..5)* |
 
 ### 5.2 Modes, permissions, history
 | ID | Requirement | Pri | Acceptance criteria |
 |---|---|---|---|
-| MODE-1 | **Plan mode**: read-only tools only; produces plan; waits for approval | P0 | Write/bash attempts are blocked and reported |
+| MODE-1 | **Plan mode**: read-only tools only; produces plan; waits for approval | P0 | Write/bash attempts are blocked and reported *(extended: PERM-4)* |
 | MODE-2 | **Build mode**: full tools, permission gated | P0 | Toggle with `shift+tab` |
-| MODE-3 | Permission rules: allow / ask / deny per tool, per command pattern, per project | P0 | "don't ask again for npm in this project" persists in `.idrix/settings.json` |
-| MODE-4 | Auto-accept-edits option for file edits only | P1 | Edits skip prompt; shell still asks |
-| HIST-1 | Session history saved locally; `/resume` lists and restores | P0 | Restores messages and todo state |
-| HIST-2 | **File history / undo**: snapshot each file before Idrix edits it; `/undo` restores the last change; `/history` lists | P0 | Undo works after process restart |
+| MODE-3 | Permission rules: allow / ask / deny per tool, per command pattern, per project | P0 | "don't ask again for npm in this project" persists in `.idrix/settings.json` *(extended: PERM-2, PERM-3)* |
+| MODE-4 | Auto-accept-edits option for file edits only | P1 | Edits skip prompt; shell still asks *(extended: PERM-1)* |
+| HIST-1 | Session history saved locally; `/resume` lists and restores | P0 | Restores messages and todo state *(extended: SESS-3)* |
+| HIST-2 | **File history / undo**: snapshot each file before Idrix edits it; `/undo` restores the last change; `/history` lists | P0 | Undo works after process restart *(extended: SESS-1 `/rewind`)* |
 | HIST-3 | Diff view before applying large edits | P1 | Colored unified diff in prompt |
 
 ### 5.3 Providers and models
@@ -131,7 +134,7 @@ Priority: **P0** = v1 must, **P1** = v1 should, **P2** = later.
 ### 5.5 Skills (reusable markdown capabilities)
 | ID | Requirement | Pri | Acceptance criteria |
 |---|---|---|---|
-| SKILL-1 | A skill is a folder with `SKILL.md` (YAML frontmatter `name`, `description`, optional `triggers`, `allowed-tools`) plus optional files | P0 | Format documented |
+| SKILL-1 | A skill is a folder with `SKILL.md` (YAML frontmatter `name`, `description`, optional `triggers`, `allowed-tools`) plus optional files | P0 | Format documented *(extended: SKILL-7..10)* |
 | SKILL-2 | **Progressive loading**: only names + descriptions in context; full body loaded when the model picks the skill or the user runs `/skill-name` | P0 | Context stays small with 30+ skills |
 | SKILL-3 | Skill locations: bundled, `~/.idrix/skills`, project `.idrix/skills`; project overrides user overrides bundled | P0 | Precedence tested |
 | SKILL-4 | `idrix skills add <git-url or path>`: **shows the skill, its files and any commands it asks for, and requires approval**; pins commit hash | P0 | Never auto-installs unreviewed skills from the web |
@@ -143,9 +146,9 @@ Priority: **P0** = v1 must, **P1** = v1 should, **P2** = later.
 | Skill | Purpose | Source / licence note |
 |---|---|---|
 | `design-taste` | Anti-"AI look" rulebook, 14 banned patterns, what to do instead | Own writing |
-| `impeccable` | High-bar frontend design guidance | Public skill (pbakaus/impeccable): **check licence before bundling; else install-on-demand or write own** |
+| `impeccable` | High-bar frontend design guidance | **Craft Pack item #8**: fetched at install at a pinned commit, licence shown. See `CRAFT_PACK_AND_AGENTS.md` |
 | `frontend-design` | Layout, typography, spacing, component craft | Own writing |
-| `design-motion-principles` | Easing, timing, staging, scroll/hover/page-transition motion | Public versions exist: **check licence; else own** |
+| `design-motion-principles` | Easing, timing, staging, scroll/hover/page-transition motion | Idrix's own text, plus Craft Pack items #3, #10 and #13 (Motion Design, Emil Kowalski skills, GSAP skills) |
 | `design-md` | Read/write `DESIGN.md` brand spec (Google Stitch open spec) | Follow open spec |
 | `image-prompt-enhance` | Turns vague image requests into detailed prompts | Own writing |
 | `ui-ux-review` | Critique of rendered pages against the brief | Own writing |
@@ -190,12 +193,12 @@ Triggered automatically for any UI task (website, landing page, web app, mobile 
 ### 5.7 Extensibility
 | ID | Requirement | Pri | Acceptance criteria |
 |---|---|---|---|
-| MCP-1 | MCP client (stdio and HTTP/SSE) configured in `.idrix/mcp.json` and `~/.idrix/mcp.json`; tools namespaced `mcp__server__tool` | P0 | Connect a filesystem server and call a tool |
+| MCP-1 | MCP client (stdio and HTTP/SSE) configured in `.idrix/mcp.json` and `~/.idrix/mcp.json`; tools namespaced `mcp__server__tool` | P0 | Connect a filesystem server and call a tool *(extended: MCP-4)* |
 | MCP-2 | Per-server permission rules; first use of a new server asks | P0 | |
 | MCP-3 | Preconfigured optional entries: 21st.dev MCP, Playwright MCP, filesystem | P1 | `idrix mcp add 21st-dev` |
-| PLUG-1 | **Plugin** = folder bundling skills + slash commands + subagent definitions + MCP config + hooks; installed with the same approval flow as skills | P1 | `idrix plugin add <git-url>` |
-| CMD-1 | Custom slash commands as markdown files in `.idrix/commands/` | P1 | `/review-pr` runs the file as a prompt |
-| HOOK-1 | Hooks: run shell commands on events (`PreToolUse`, `PostToolUse`, `SessionStart`, `Stop`) that can block or modify | P2 | Type-check after every edit |
+| PLUG-1 | **Plugin** = folder bundling skills + slash commands + subagent definitions + MCP config + hooks; installed with the same approval flow as skills | P1 | `idrix plugin add <git-url>` *(extended: PLUG-2)* |
+| CMD-1 | Custom slash commands as markdown files in `.idrix/commands/` | P1 | `/review-pr` runs the file as a prompt *(extended: SKILL-10)* |
+| HOOK-1 | Hooks: run shell commands on events (`PreToolUse`, `PostToolUse`, `SessionStart`, `Stop`) that can block or modify | P2 | Type-check after every edit *(extended: HOOK-2..7; now P1 for core events)* |
 
 ### 5.8 Dev-team workflow ("Idrix Team") — Superpowers-style
 Turns Idrix from a single assistant into a coordinated team for non-trivial work. Inspired by the open-source **Superpowers** methodology (MIT, Jesse Vincent / Prime Radiant); implemented as bundled `team-*` skills plus subagents, with attribution and license notice included.
@@ -226,7 +229,7 @@ Turns Idrix from a single assistant into a coordinated team for non-trivial work
 
 | ID | Requirement | Pri | Acceptance criteria |
 |---|---|---|---|
-| TEAM-1 | `task` tool spawns a subagent with its own context and tool limits; returns only a summary | P0 | Main context does not grow with subagent's internal steps |
+| TEAM-1 | `task` tool spawns a subagent with its own context and tool limits; returns only a summary | P0 | Main context does not grow with subagent's internal steps *(extended: AGT-1..5)* |
 | TEAM-2 | Parallel subagents for independent tasks, with file-conflict protection | P1 | Two tasks on different files run concurrently |
 | TEAM-3 | Plans saved to `.idrix/plans/YYYY-MM-DD-name.md`, specs to `.idrix/specs/` | P0 | Resumable |
 | TEAM-4 | Team workflow suggested automatically when a task touches many files or the prompt describes a "system" | P1 | User can decline and stay in simple mode |
@@ -283,6 +286,54 @@ Inspired by Anthropic's open-source **claude-code-security-review** (MIT): diff-
 | INST-4 | `idrix update` and update notice | P1 | |
 | INST-5 | First-run wizard `idrix init`: pick provider, paste key, test connection, choose free preset | P0 | End-to-end first prompt in < 2 min |
 
+### 5.12 Craft Pack and Agent Patterns (summary; full spec in `CRAFT_PACK_AND_AGENTS.md`)
+
+**Craft Pack (19 items), installed on first run:** UI/UX Pro Max, three.js, Motion Design, Genjutsu, Awesome DESIGN.md, Open Design, Taste Skill, Impeccable, React Bits, Emil Kowalski skills, Hallmark, DESIGN dna, GSAP skills, Scroll Worlds, Frontend skills, Superpowers, Karpathy skill, Perplexity MCP, Playwright MCP.
+
+| ID | Requirement | Pri |
+|---|---|---|
+| PACK-1 | Pack manifest with source, pinned ref, hash, licence, stages, key/cost flags | P0 |
+| PACK-2 | `idrix init` offers the pack and shows each item's licence before install | P0 |
+| PACK-3 | Download at pinned ref, verify hash, store LICENSE, cache offline | P0 |
+| PACK-4 | `idrix packs list/install/update/enable/disable/doctor` | P0 |
+| PACK-5 | Conductor loads items per stage with a context budget and precedence rules | P0 |
+| PACK-6 | Paid or costly items (Perplexity MCP, Scroll Worlds) are optional and ask first | P0 |
+| PACK-7 | Pack items can never widen permissions | P0 |
+| PACK-8 | A/B harness: no pack vs full pack vs trimmed pack | P1 |
+| PACK-9 | Native design extractor (Playwright → DESIGN.md/tokens) | P1 |
+
+**Agent patterns:**
+
+| ID | Pattern | Pri |
+|---|---|---|
+| AGENT-1 | Tool agent (core loop) | P0 |
+| AGENT-2 | Skills agent (load skills on demand) | P0 |
+| AGENT-3 | Sequential chains with checks and retry | P0 |
+| AGENT-4 | Human-in-the-loop gates (always on for risky actions) | P0 |
+| AGENT-5 | Orchestrator with parallel workers | P0 |
+| AGENT-6 | Router picks the pattern; `/mode` overrides | P1 |
+| AGENT-7 | Custom sequential flows in markdown | P2 |
+
+Acceptance criteria for each ID are in `CRAFT_PACK_AND_AGENTS.md` §5.
+
+---
+
+## 5.13 Parity additions (from Claude Code's public docs)
+
+Full text, acceptance criteria and priorities are in `PARITY_GAPS.md`. Summary of what was missing from v0.2:
+
+- **Sessions/context:** `/rewind` (code, conversation or both), `/compact [focus]`, `/fork`, `/rename`, `/export`, `/context`, queued messages, prompt-cache friendly layout (SESS-1..5, CTX-1..2)
+- **Memory:** user / project / local `IDRIX.md`, `@imports`, `.idrix/rules/` with path globs, optional auto memory (MEM-1..5)
+- **Permissions:** `dontAsk`, optional `auto` and `bypass` modes, protected paths, rule syntax, plan-approval choices, extra directories (PERM-1..7)
+- **Skills/agents:** richer SKILL.md fields, `!` shell injection under permissions, subagent files and `/agents`, background agents, limits tuned for free tiers (SKILL-7..11, AGT-1..5)
+- **Hooks:** about 25 events, command/http/prompt/agent handlers, JSON decisions, trust gate for cloned repos (HOOK-2..7)
+- **Headless:** output formats, JSON schema, `--bare`, budgets, exit codes (HL-1..5)
+- **Terminal UX:** shortcuts, `!` and `@` inputs, image paste, vim mode, theme, status line, `/doctor` (UX-1..6)
+- **Idrix Hub (`HUB_CATALOG.md`, HUB-1..20, including Anthropic's official skills and plugins):** browse, search, collect and install the whole `claude-code-templates` catalog (skills, agents, commands, MCPs, settings, hooks, loops, templates, plugins) at a pinned commit, with licence tiers, review before install, and a context budget. Not bundled in the npm package.
+- **Git/config/MCP/plugins:** `/diff`, `/review`, settings layering, output styles, MCP scopes, plugin manager, `/loop` (GIT, CFG, MCP-4, PLUG-2, LOOP-1)
+
+Clean-room rule: Idrix copies documented *behavior* only, with its own names and wording. No leaked source or prompts.
+
 ---
 
 ## 6. Non-functional requirements
@@ -310,7 +361,7 @@ Inspired by Anthropic's open-source **claude-code-security-review** (MIT): diff-
 | Release | Contents |
 |---|---|
 | **v0.1 (alpha)** | CORE, MODE, HIST, PROV (2 providers), TOOL, basic TUI, install via npm |
-| **v0.2** | Skills system, bundled design skills, DES-1/4/5, screenshot tool |
+| **v0.2** | Skills system, pack manager + Craft Pack manifest, bundled design skills, DES-1/4/5, screenshot tool |
 | **v0.3** | Design engine complete (research, image-to-UI), MCP client |
 | **v0.4** | Team workflow, subagents, plan/spec files |
 | **v0.5** | `/security-review`, `/audit`, `/setup`, plugins |
@@ -337,8 +388,11 @@ Inspired by Anthropic's open-source **claude-code-security-review** (MIT): diff-
 2. Licence choice: MIT or Apache-2.0.
 3. Which free search backend for `web_search` (options: self-hostable metasearch, free-tier API).
 4. Which design sources to enable by default (21st.dev MCP confirmed wanted; others to be chosen).
-5. Whether to bundle `impeccable` and `design-motion-principles` or install on demand (needs licence check).
+5. ~~Bundle `impeccable` and `design-motion-principles` or install on demand?~~ Resolved: all third-party design items are fetched at first-run install via the pack manager (see §5.12).
 6. Whether v1 includes hooks and plugins or defers them.
+7. Craft Pack: which exact repo for **Motion Design**, **DESIGN dna**, **Frontend skills** and **three.js** (defaults in `CRAFT_PACK_AND_AGENTS.md` §6).
+8. Craft Pack: confirm each licence marked "Verify" before any release that names it; decide whether MIT items are vendored or fetched.
+9. Whether Perplexity MCP (paid API key) and Scroll Worlds (needs AI image/video generation) ship enabled or optional (default: optional).
 
 ---
 
