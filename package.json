@@ -1,0 +1,50 @@
+{
+  "name": "idrixai",
+  "version": "0.1.0",
+  "description": "Idrix — a free, open-source terminal AI coding agent with a built-in design engine and dev-team workflow.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "idrix": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "assets"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@ai-sdk/google": "^3.0.155",
+    "@ai-sdk/openai-compatible": "^2.0.96",
+    "@openrouter/ai-sdk-provider": "^2.10.0",
+    "ai": "^6.0.349",
+    "ink": "^6.8.0",
+    "ink-text-input": "^6.0.0",
+    "react": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "^3.0.19",
+    "@types/node": "^20.19.43",
+    "@types/react": "^19.3.4",
+    "eslint": "^9.39.5",
+    "prettier": "^3.10.3",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^4.1.12"
+  }
+}
