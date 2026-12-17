@@ -2,14 +2,7 @@ import type { z } from 'zod'
 import { tool } from 'ai'
 
 import { ToolError, type ToolContext, type ToolDefinition, type ToolResult } from './types.js'
-import {
-  editFileTool,
-  globTool,
-  grepTool,
-  listDirTool,
-  readFileTool,
-  writeFileTool,
-} from './fs.js'
+import { editFileTool, globTool, grepTool, listDirTool, readFileTool, writeFileTool } from './fs.js'
 import { bashTool } from './bash.js'
 
 export { ToolError }
@@ -51,9 +44,7 @@ export function toolNames(): string[] {
  * check before executing anything, so the SDK must only produce the tool call.
  * The agent loop executes the tool itself and appends the result.
  */
-export function toSdkToolSet(
-  names: string[],
-): Record<string, ReturnType<typeof tool>> {
+export function toSdkToolSet(names: string[]): Record<string, ReturnType<typeof tool>> {
   const set: Record<string, ReturnType<typeof tool>> = {}
   for (const name of names) {
     const def = findTool(name)

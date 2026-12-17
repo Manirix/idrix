@@ -2,17 +2,22 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { ModelMessage } from 'ai'
 
 import { MockLanguageModel } from './mock-provider.js'
-import {
-  bashTool,
-  editFileTool,
-  writeFileTool,
-} from '../src/tools/fs.js'
-import { runAgent, type ToolExecutionOutcome } from '../src/core/agent.js'
+import { runToolAgent } from '../src/agents/toolAgent.js'
+import { toolResultToText } from '../src/tools/index.js'
 
-describe('acceptance: create hello.ts, edit, run', () => {
-  it('rewrites hello.ts and echoes the bash output', async () => {
+/**
+ * Phase 1 acceptance test (IMPLEMENTATION_PLAN.md §4):
+ * "Create hello.ts that prints hi and run it" works end to end.
+ *
+ * Uses the mock provider — no network, no API key, no cost. The permission
+ * engine and the tool agent run for real, and the test plays the user
+ * approving each prompt.
+ */
+describe('acceptance: create hello.ts that prints hi and run it', () => {
+  it('writes hello.ts, runs it, and reports the output', async () => {
     const root = mkdtempSync(join(tmpdir(), 'idrix-p1-'))
     try {
       const model = new MockLanguageModel([
@@ -23,74 +28,65 @@ describe('acceptance: create hello.ts, edit, run', () => {
         },
         {
           type: 'tool',
-          toolName: 'edit_file',
-          input: {
-            path: 'hello.ts',
-            oldString: '"hi"',
-            newString: '"hello"',
-          },
-        },
-        {
-          type: 'tool',
           toolName: 'bash',
-          input: { command: 'echo idrix-works' },
+          input: { command: 'node hello.ts' },
         },
-        { type: 'text', text: 'Prints hi at exit code 0.' },
+        { type: 'text', text: 'hello.ts prints hi.' },
       ])
 
-      const messages: import('ai').ModelMessage[] = [{ role: 'user', content: 'print hi' }]
+      const messages: ModelMessage[] = [
+        { role: 'user', content: 'Create hello.ts that prints hi and run it' },
+      ]
+      const asked: string[] = []
 
-      const outcomes: ToolExecutionOutcome[] = []
-      const outcome: ToolExecutionOutcome = await runAgent({
+      const result = await runToolAgent({
         model,
-        tools: {},
+        root,
+        mode: 'build',
         messages,
-        maxSteps: 10,
-        executeTool: (call): Promise<ToolExecutionOutcome> => {
-          const def = call.input as Record<string, unknown>
-          switch (call.toolName) {
-            case 'write_file':
-              return writeFileTool.execute(def, { root }).then((r) => record(call, r))
-            case 'edit_file':
-              return editFileTool.execute(def, { root }).then((r) => record(call, r))
-            case 'bash':
-              return bashTool.execute(def, { root }).then((r) => record(call, r))
-            default:
-              return recordFallback(call)
-          }
+        maxSteps: 8,
+        permissionConfig: { rules: { allow: [], ask: [], deny: [] } },
+        askPermission: (request) => {
+          asked.push(request.tool)
+          return 'yes'
         },
       })
 
-      expect(outcome.text).toBe('Prints hi at exit code 0.')
-      const contents = readFileSync(join(root, 'hello.ts'), 'utf8')
-      expect(contents).toContain('console.log("hello")')
+      expect(result.text).toBe('hello.ts prints hi.')
+      expect(result.steps).toBe(3)
+      expect(asked).toEqual(['write_file', 'bash'])
+      expect(result.hadDenial).toBe(false)
 
-      for (const o of outcomes) {
-        if (!o.result || typeof o.result.type !== 'string') {
-          fail(`bad outcome from ${o.toolName}: ${JSON.stringify(o)}`)
-        }
-      }
+      // The file was created with the requested content.
+      expect(readFileSync(join(root, 'hello.ts'), 'utf8')).toBe('console.log("hi")\n')
 
-      const toolResults = messages
-        .filter((m) => m.role === 'tool')
-        .map((m) => m.content as string)
-      expect(toolResults.some((l) => l.includes('idrix-works'))).toBe(true)
+      // bash ran it and captured stdout + exit code.
+      const bashOutcome = result.outcomes.find((o) => o.toolName === 'bash')
+      expect(bashOutcome).toBeDefined()
+      const bashText = toolResultToText(bashOutcome!.result)
+      expect(bashText).toContain('hi')
+      expect(bashText).toContain('exit code 0')
+
+      // Tool results were fed back to the model.
+      const fedBack = toolOutputs(messages)
+      expect(fedBack.some((t) => t.includes('hi'))).toBe(true)
+      expect(fedBack.some((t) => t.includes('Created hello.ts'))).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
-  })
+  }, 30_000)
 })
 
-function record(call: import('ai').ToolCallRequest, result: import('../src/tools/types').ToolResult): Promise<ToolExecutionOutcome> {
-  return Promise.resolve({ toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, result, denied: false })
-}
-
-function recordFallback(call: import('ai').ToolCallRequest): Promise<ToolExecutionOutcome> {
-  return Promise.resolve({
-    toolCallId: call.toolCallId,
-    toolName: call.toolName,
-    input: call.input,
-    result: { type: 'error', error: `Unknown tool: ${call.toolName}` },
-    denied: false,
-  })
+/** Extract the text outputs of tool-result parts from the conversation. */
+function toolOutputs(messages: ModelMessage[]): string[] {
+  const out: string[] = []
+  for (const message of messages) {
+    if (message.role !== 'tool' || typeof message.content === 'string') continue
+    for (const part of message.content) {
+      if (part.type === 'tool-result' && part.output.type === 'text') {
+        out.push(part.output.value)
+      }
+    }
+  }
+  return out
 }

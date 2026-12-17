@@ -82,7 +82,7 @@ export class DesignBriefManager {
   }
 
   formatBrief(brief: DesignBrief): string {
-    return `# Design Brief\n\nGenerated: ${brief.created_at}\n\n## Target Audience\n${brief.audience}\n\n## Tone\n${brief.tone}\n\n## Must-Have Elements\n${brief.must_haves.map(item => `- ${item}`).join('\n')}\n\n## Constraints\n${brief.constraints.map(item => `- ${item}`).join('\n')}\n\n## Layout Directions\n${brief.layouts.map(item => `- ${item}`).join('\n')}\n\n## Brand Colors\n${brief.brand_colors.join(', ')}\n\n## Typography Preferences\n${brief.typographic_preferences}\n\n## Spacing Preferences\n${brief.spacing_preferences}\n\n## Component Preferences\n${brief.component_preferences}\n\n## Design Examples\n${brief.examples}\n`;
+    return `# Design Brief\n\nGenerated: ${brief.created_at}\n\n## Target Audience\n${brief.audience}\n\n## Tone\n${brief.tone}\n\n## Must-Have Elements\n${brief.must_haves.map((item) => `- ${item}`).join('\n')}\n\n## Constraints\n${brief.constraints.map((item) => `- ${item}`).join('\n')}\n\n## Layout Directions\n${brief.layouts.map((item) => `- ${item}`).join('\n')}\n\n## Brand Colors\n${brief.brand_colors.join(', ')}\n\n## Typography Preferences\n${brief.typographic_preferences}\n\n## Spacing Preferences\n${brief.spacing_preferences}\n\n## Component Preferences\n${brief.component_preferences}\n\n## Design Examples\n${brief.examples}\n`
   }
 
   parseBrief(content: string): DesignBrief {
@@ -91,7 +91,7 @@ export class DesignBriefManager {
     let audience = 'General users'
     let tone = 'Professional'
 
-    lines.forEach(line => {
+    lines.forEach((line) => {
       if (line.startsWith('## Target Audience')) {
         const nextLine = lines[lines.indexOf(line) + 1]
         if (nextLine) audience = nextLine
@@ -117,4 +117,4 @@ export class DesignBriefManager {
   }
 }
 
-export const designBriefManager = new DesignBriefManager();
+export const designBriefManager = new DesignBriefManager()

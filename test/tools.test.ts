@@ -1,5 +1,13 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -95,10 +103,7 @@ describe('write_file', () => {
   })
 
   it('creates missing parent directories', async () => {
-    await writeFileTool.execute(
-      { path: 'src/deep/nested/file.ts', content: 'x' },
-      ctx,
-    )
+    await writeFileTool.execute({ path: 'src/deep/nested/file.ts', content: 'x' }, ctx)
     expect(existsSync(join(root, 'src', 'deep', 'nested', 'file.ts'))).toBe(true)
   })
 
@@ -141,10 +146,7 @@ describe('write_file', () => {
 describe('edit_file', () => {
   it('replaces an exact string', async () => {
     writeFileSync(join(root, 'a.txt'), 'hello world', 'utf8')
-    await editFileTool.execute(
-      { path: 'a.txt', oldString: 'world', newString: 'there' },
-      ctx,
-    )
+    await editFileTool.execute({ path: 'a.txt', oldString: 'world', newString: 'there' }, ctx)
     expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('hello there')
   })
 
@@ -152,10 +154,7 @@ describe('edit_file', () => {
     writeFileSync(join(root, 'a.txt'), 'hello', 'utf8')
     let caught: unknown = null
     try {
-      await editFileTool.execute(
-        { path: 'a.txt', oldString: 'nope', newString: 'x' },
-        ctx,
-      )
+      await editFileTool.execute({ path: 'a.txt', oldString: 'nope', newString: 'x' }, ctx)
     } catch (e) {
       caught = e
     }
@@ -167,10 +166,7 @@ describe('edit_file', () => {
     writeFileSync(join(root, 'a.txt'), 'x x x', 'utf8')
     let caught: unknown = null
     try {
-      await editFileTool.execute(
-        { path: 'a.txt', oldString: 'x', newString: 'y' },
-        ctx,
-      )
+      await editFileTool.execute({ path: 'a.txt', oldString: 'x', newString: 'y' }, ctx)
     } catch (e) {
       caught = e
     }
@@ -259,14 +255,31 @@ describe('writeFileAtomic', () => {
     expect(leftovers).toEqual([])
   })
 
-  it('never leaves a partially written file when interrupted', () => {
+  it('never leaves a partially written file when interrupted (Ctrl+C)', () => {
     const target = join(root, 'atomic.txt')
     writeFileAtomic(target, 'complete original')
 
-    // Simulate an interruption during the write: the temp file is written but
-    // the rename never happens. The target must still hold the old content.
-    writeFileSync(join(root, '.atomic.txt.idrix-tmp-1'), 'partial garbage', 'utf8')
+    // Simulate Ctrl+C after the temp file is fully written but before the
+    // atomic rename: the target must still hold the old content, and no temp
+    // file may be left behind.
+    expect(() =>
+      writeFileAtomic(target, 'half-written replacement', 'utf8', {
+        beforeRename: () => {
+          throw new Error('simulated SIGINT')
+        },
+      }),
+    ).toThrow(/simulated SIGINT/)
 
     expect(readFileSync(target, 'utf8')).toBe('complete original')
+    const leftovers = readdirSync(root).filter((n) => n.includes('idrix-tmp'))
+    expect(leftovers).toEqual([])
+  })
+
+  it('leaves the new file complete once the rename succeeds', () => {
+    const target = join(root, 'atomic.txt')
+    writeFileAtomic(target, 'v1')
+    writeFileAtomic(target, 'v2 complete')
+    expect(readFileSync(target, 'utf8')).toBe('v2 complete')
+    expect(readdirSync(root).filter((n) => n.includes('idrix-tmp'))).toEqual([])
   })
 })

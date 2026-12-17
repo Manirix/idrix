@@ -5,7 +5,6 @@
  * used by DES-8 acceptance evaluation.
  */
 import * as fs from 'node:fs'
-import * as path from 'node:path'
 import { toRgb } from './color.js'
 
 export interface ScoreBreakdown {
@@ -26,7 +25,7 @@ export interface MatchReport {
   summary: number
 }
 
-const TARGET = 85 // acceptance threshold percentage
+const _TARGET = 85 // acceptance threshold percentage (used by Phase 7 gate)
 
 /**
  * Read pixel data synchronously for a PNG or SVG snapshot file.
@@ -52,7 +51,7 @@ function compareLayout(a: Buffer, b: Buffer): number {
 }
 
 /** Vertical position alignment metric — target bottom row near identical. */
-function bottomRowAligned(a: Buffer, b: Buffer): number {
+function _bottomRowAligned(a: Buffer, b: Buffer): number {
   const ha = a[3]!
   const hb = b[3]!
   const aBottom = countLastNonTransparent(a, ha)
@@ -141,7 +140,7 @@ function clamp(n: number): number {
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000
 }
-function countLastNonTransparent(buf: Buffer, alpha: number): number {
+function countLastNonTransparent(buf: Buffer, _alpha: number): number {
   let last = buf.length - 4
   while (last >= 0) {
     if (buf[last]! > 0) return last

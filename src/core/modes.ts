@@ -23,13 +23,7 @@ export interface ToolSet {
 export function toolsForMode(mode: Mode): ToolSet {
   if (mode === 'plan') {
     return {
-      readonly: [
-        'read_file',
-        'list_dir',
-        'glob',
-        'grep',
-        'ask_user',
-      ],
+      readonly: ['read_file', 'list_dir', 'glob', 'grep', 'ask_user'],
       denied: [],
       asks: [],
     }

@@ -48,14 +48,19 @@ const PATTERNS: Array<{ re: RegExp; group: number }> = [
   // Slack tokens
   { re: /\b(xox[baprs]-[A-Za-z0-9-]{10,})\b/g, group: 1 },
   // Private key blocks
-  { re: /(-----BEGIN [A-Z ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z ]*PRIVATE KEY-----)/g, group: 2 },
+  {
+    re: /(-----BEGIN [A-Z ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z ]*PRIVATE KEY-----)/g,
+    group: 2,
+  },
 ]
 
 /** Values that are too short or too common to be a real secret. */
 function isRedactableValue(value: string): boolean {
   const v = value.trim()
   if (v.length < 8) return false
-  if (/^(true|false|null|none|undefined|changeme|placeholder|example|your[_-]?\w+|xxx+|\*+)$/i.test(v)) {
+  if (
+    /^(true|false|null|none|undefined|changeme|placeholder|example|your[_-]?\w+|xxx+|\*+)$/i.test(v)
+  ) {
     return false
   }
   return true

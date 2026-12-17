@@ -205,18 +205,16 @@ export function narrowPermissionSets(
   // If the skill explicitly requests allow/ask, filter current rules to only
   // those that the requested rules match/narrow.
   if (requested.allow !== undefined) {
-    allow = requested.allow.length > 0
-      ? current.allow.filter((r) =>
-          requested.allow!.some((nr) => ruleNarrows(r, nr)),
-        )
-      : []
+    allow =
+      requested.allow.length > 0
+        ? current.allow.filter((r) => requested.allow!.some((nr) => ruleNarrows(r, nr)))
+        : []
   }
   if (requested.ask !== undefined) {
-    ask = requested.ask.length > 0
-      ? current.ask.filter((r) =>
-          requested.ask!.some((nr) => ruleNarrows(r, nr)),
-        )
-      : []
+    ask =
+      requested.ask.length > 0
+        ? current.ask.filter((r) => requested.ask!.some((nr) => ruleNarrows(r, nr)))
+        : []
   }
 
   // If the skill requests deny, remove any matching rules from allow/ask
@@ -224,13 +222,9 @@ export function narrowPermissionSets(
   if (requested.deny !== undefined && requested.deny.length > 0) {
     const requestedDeny = requested.deny
     // Remove from allow
-    allow = allow.filter((r) =>
-      !requestedDeny.some((dr) => ruleNarrows(r, dr)),
-    )
+    allow = allow.filter((r) => !requestedDeny.some((dr) => ruleNarrows(r, dr)))
     // Remove from ask
-    ask = ask.filter((r) =>
-      !requestedDeny.some((dr) => ruleNarrows(r, dr)),
-    )
+    ask = ask.filter((r) => !requestedDeny.some((dr) => ruleNarrows(r, dr)))
     // Add to deny
     deny = union(deny, requestedDeny)
   }

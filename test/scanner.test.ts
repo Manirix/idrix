@@ -3,7 +3,10 @@ import { scanFile } from '../src/security/scanner.js'
 
 describe('scanFile', () => {
   it('reports SQL injection on string-concatenated queries', () => {
-    const out = scanFile('app.js', `const name = req.body.name\nconst q = "SELECT * FROM users WHERE name = '" + name + "'" --\n`)
+    const out = scanFile(
+      'app.js',
+      `const name = req.body.name\nconst q = "SELECT * FROM users WHERE name = '" + name + "'" --\n`,
+    )
     expect(out.find((f) => f.rule === 'SQLI')?.severity).toBe('high')
   })
 

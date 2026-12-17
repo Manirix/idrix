@@ -10,11 +10,7 @@ import type { Mode } from '../core/modes.js'
  * Always shows: the mode pill (BUILD amber / PLAN blue), a shift+tab hint and
  * a short command hint.
  */
-export function StatusBar(props: {
-  mode: Mode
-  cost?: string
-  hint?: string
-}): React.JSX.Element {
+export function StatusBar(props: { mode: Mode; cost?: string; hint?: string }): React.JSX.Element {
   const isPlan = props.mode === 'plan'
   const pillColor = isPlan ? palette.info : palette.amber
 

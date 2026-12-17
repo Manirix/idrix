@@ -104,7 +104,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     const toolCalls: ToolCallRequest[] = []
 
     try {
-      for await (const part of result.stream) {
+      for await (const part of result.fullStream) {
         switch (part.type) {
           case 'text-delta': {
             const delta = part.text
@@ -159,13 +159,13 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       })),
     })
 
-    const outcomes = await Promise.all(
-      toolCalls.map(async (call) => {
-        const outcome = await executeTool(call)
-        events?.onToolResult?.(outcome)
-        return outcome
-      }),
-    )
+    // Run tools sequentially so permission prompts never overlap.
+    const outcomes: ToolExecutionOutcome[] = []
+    for (const call of toolCalls) {
+      const outcome = await executeTool(call)
+      events?.onToolResult?.(outcome)
+      outcomes.push(outcome)
+    }
 
     // Feed the results back to the model.
     messages.push({

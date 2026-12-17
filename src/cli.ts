@@ -1,9 +1,6 @@
-import React from 'react'
-import { render } from 'ink'
-import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { App } from './app.js'
 import { version } from './version.js'
 
 /**
@@ -13,10 +10,15 @@ import { version } from './version.js'
  *   idrix -p "prompt"        headless mode: run one prompt, print, exit
  *   idrix --version          print the version
  *   idrix --help             print usage
+ *
+ * Heavy modules (Ink, React, the provider SDKs) are imported lazily so
+ * `--version`, `--help` and argument errors stay fast.
  */
 
 interface ParsedArgs {
   headlessPrompt?: string
+  /** True when `-p`/`--print` was given at all (even without a prompt). */
+  headlessRequested: boolean
   showVersion: boolean
   showHelp: boolean
   root: string
@@ -24,6 +26,7 @@ interface ParsedArgs {
 
 export function parseArgs(argv: string[]): ParsedArgs {
   const parsed: ParsedArgs = {
+    headlessRequested: false,
     showVersion: false,
     showHelp: false,
     root: process.cwd(),
@@ -36,16 +39,21 @@ export function parseArgs(argv: string[]): ParsedArgs {
     } else if (arg === '--help' || arg === '-h') {
       parsed.showHelp = true
     } else if (arg === '-p' || arg === '--print') {
+      parsed.headlessRequested = true
       const next = argv[i + 1]
-      if (next !== undefined && !next.startsWith('-')) {
+      if (next !== undefined) {
         parsed.headlessPrompt = next
         i++
       }
     } else if (arg.startsWith('--print=')) {
+      parsed.headlessRequested = true
       parsed.headlessPrompt = arg.slice('--print='.length)
     } else if (!arg.startsWith('-')) {
       // A bare argument is treated as the prompt in headless usage.
-      if (parsed.headlessPrompt === undefined) parsed.headlessPrompt = arg
+      if (parsed.headlessPrompt === undefined) {
+        parsed.headlessPrompt = arg
+        parsed.headlessRequested = true
+      }
     }
   }
 
@@ -66,28 +74,60 @@ In the TUI:
   /help                     List every command
 `
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const args = parseArgs(argv)
 
   if (args.showVersion) {
     process.stdout.write(`idrix ${version}\n`)
-    return
+    return 0
   }
 
   if (args.showHelp) {
     process.stdout.write(HELP)
-    return
+    return 0
   }
+
+  if (args.headlessRequested) {
+    // PERM-7: `-p` must never fall through to the interactive TUI and hang.
+    const prompt = args.headlessPrompt
+    if (prompt === undefined || prompt.trim() === '') {
+      process.stderr.write('idrix: -p requires a non-empty prompt, e.g. idrix -p "fix the tests"\n')
+      return 1
+    }
+
+    const { runHeadless } = await import('./core/headless.js')
+    const controller = new AbortController()
+    const onSigint = (): void => controller.abort()
+    process.once('SIGINT', onSigint)
+    try {
+      const result = await runHeadless({
+        prompt,
+        root: args.root,
+        signal: controller.signal,
+      })
+      if (result.text) process.stdout.write(`${result.text}\n`)
+      if (result.error) process.stderr.write(`idrix: ${result.error}\n`)
+      return result.exitCode
+    } finally {
+      process.removeListener('SIGINT', onSigint)
+    }
+  }
+
+  const [{ default: React }, { render }, { App }] = await Promise.all([
+    import('react'),
+    import('ink'),
+    import('./app.js'),
+  ])
 
   const { waitUntilExit } = render(
     React.createElement(App, {
       root: args.root,
       version,
-      headlessPrompt: args.headlessPrompt,
     }),
   )
 
   await waitUntilExit()
+  return 0
 }
 
 /**
@@ -105,9 +145,14 @@ function isEntryPoint(): boolean {
 }
 
 if (isEntryPoint()) {
-  main().catch((err: unknown) => {
-    const message = err instanceof Error ? err.message : String(err)
-    process.stderr.write(`idrix: ${message}\n`)
-    process.exitCode = 1
-  })
+  main().then(
+    (code) => {
+      if (code !== 0) process.exitCode = code
+    },
+    (err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err)
+      process.stderr.write(`idrix: ${message}\n`)
+      process.exitCode = 1
+    },
+  )
 }

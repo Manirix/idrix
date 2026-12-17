@@ -29,7 +29,11 @@ export function getDiffText(opts: SecurityReviewOptions = {}): string {
     const args: string[] = []
     if (opts.staged !== false) args.push('-U1') // 1-line context for line numbering
     args.push('--no-prefix')
-    execFileSync('git', ['diff', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+    execFileSync('git', ['diff', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+    })
     return ''
   } catch {
     return ''
@@ -50,14 +54,24 @@ export function runSecurityReview(opts: SecurityReviewOptions = {}): ReviewResul
   // Gather both unstaged and staged changes.
   const hunks: Array<{ file: string; additions: string[] }> = []
   try {
-    const diffOut = execFileSync('git', ['diff', '-U1', '--no-prefix'], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+    const diffOut = execFileSync('git', ['diff', '-U1', '--no-prefix'], {
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+    })
     collectHunksFromGitDiff(diffOut, hunks)
-  } catch { /* empty repo: nothing changed */ }
+  } catch {
+    /* empty repo: nothing changed */
+  }
 
   try {
-    const staged = execFileSync('git', ['diff', '--cached', '-U1', '--no-prefix'], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
-    collectHunksFromGitDiff(staged, hunks, true)
-  } catch { /* empty staged changes */ }
+    const staged = execFileSync('git', ['diff', '--cached', '-U1', '--no-prefix'], {
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+    })
+    collectHunksFromGitDiff(staged, hunks)
+  } catch {
+    /* empty staged changes */
+  }
 
   for (const h of hunks) {
     if (!h.additions.length) continue
@@ -78,7 +92,12 @@ export function runSecurityReview(opts: SecurityReviewOptions = {}): ReviewResul
 
 function defaultFilters(): Record<string, string[]> {
   return {
-    EXFIL: ['Open redirects', 'Unproven input validation (where proof isn\'t obvious)', 'Generic DoS', 'Rate-limit-only findings'],
+    EXFIL: [
+      'Open redirects',
+      "Unproven input validation (where proof isn't obvious)",
+      'Generic DoS',
+      'Rate-limit-only findings',
+    ],
   }
 }
 
@@ -147,4 +166,3 @@ function dedupeFindings(findings: SecurityFinding[]): SecurityFinding[] {
   }
   return Array.from(byKey.values())
 }
-

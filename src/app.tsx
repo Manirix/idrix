@@ -8,22 +8,24 @@ import { PromptBox } from './ui/PromptBox.js'
 import { StatusBar } from './ui/StatusBar.js'
 import { Permission, type PermissionChoice, type PermissionRequestView } from './ui/Permission.js'
 
+import { runToolAgent } from './agents/toolAgent.js'
 import { loadConfig, type IdrixConfig } from './core/config.js'
-import { toolsForMode, type Mode } from './core/modes.js'
+import { type Mode } from './core/modes.js'
 import { buildSystemPrompt } from './core/context.js'
-import { checkPermission, type PermissionConfig } from './core/permissions.js'
-import { runAgent, type ToolCallRequest, type ToolExecutionOutcome } from './core/agent.js'
 import { Session, listSessions } from './core/session.js'
 import { FileCheckpointStore } from './core/checkpoints.js'
 import { resolveRole } from './providers/registry.js'
-import { findTool, toSdkToolSet, toolResultToText } from './tools/index.js'
 import { redactSecrets } from './core/redact.js'
+import {
+  parseSlashCommand,
+  prepareUserMessage,
+  SLASH_COMMANDS,
+  toUserMessageContent,
+} from './core/input.js'
 
 export interface AppProps {
   root: string
   version: string
-  /** Headless mode: run one prompt, print the result and exit. */
-  headlessPrompt?: string
 }
 
 /** Pending permission request, resolved by the Permission component. */
@@ -63,6 +65,7 @@ export function App(props: AppProps): React.JSX.Element {
 
   // shift+tab toggles the mode (MODE-2).
   useInput((input, key) => {
+    void input
     if (key.tab && key.shift) {
       setMode((m) => (m === 'plan' ? 'build' : 'plan'))
     }
@@ -99,225 +102,71 @@ export function App(props: AppProps): React.JSX.Element {
 
       const session = sessionRef.current ?? Session.create(props.root, userText)
       sessionRef.current = session
-      const checkpoints =
-        checkpointsRef.current ?? new FileCheckpointStore(props.root, session.id)
+      const checkpoints = checkpointsRef.current ?? new FileCheckpointStore(props.root, session.id)
       checkpointsRef.current = checkpoints
-
-      const toolSet = toolsForMode(mode)
-      const permissionConfig: PermissionConfig = {
-        rules: config.permissions,
-      }
 
       const controller = new AbortController()
       abortRef.current = controller
 
+      const prepared = prepareUserMessage(userText, props.root)
       const userRowId = nextId()
-      setRows((prev) => [...prev, { kind: 'user', id: userRowId, text: userText }])
-      session.append({ role: 'user', content: userText })
+      setRows((prev) => [...prev, { kind: 'user', id: userRowId, text: prepared.displayText }])
+      session.append({ role: 'user', content: prepared.displayText })
+
+      const attachmentNotices: ChatRow[] = []
+      for (const image of prepared.images) {
+        attachmentNotices.push({
+          kind: 'notice',
+          id: nextId(),
+          text:
+            image.kind === 'path'
+              ? `Attached image: ${image.value}`
+              : `Attached pasted image (${image.value})`,
+        })
+      }
+      if (prepared.missingMentions.length > 0) {
+        attachmentNotices.push({
+          kind: 'notice',
+          id: nextId(),
+          text: `Could not find: ${prepared.missingMentions.map((m) => `@${m}`).join(', ')}`,
+        })
+      }
 
       const assistantRowId = nextId()
       setRows((prev) => [
         ...prev,
+        ...attachmentNotices,
         { kind: 'assistant', id: assistantRowId, text: '', streaming: true },
       ])
-
-      // Execute one tool call, after the permission engine has approved it.
-      const executeTool = async (
-        call: ToolCallRequest,
-      ): Promise<ToolExecutionOutcome> => {
-        const def = findTool(call.toolName)
-        const toolRowId = nextId()
-
-        if (!def) {
-          setRows((prev) => [...prev, {
-            kind: 'tool',
-            id: toolRowId,
-            tool: call.toolName,
-            status: 'failed',
-            detail: 'Unknown tool',
-          }])
-          return {
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            input: call.input,
-            result: { type: 'error', error: `Unknown tool: ${call.toolName}` },
-            denied: false,
-            error: 'Unknown tool',
-          }
-        }
-
-        // Plan mode: the tool is absent, not merely denied (MODE-1).
-        if (!toolSet.readonly.includes(call.toolName)) {
-          const message =
-            mode === 'plan'
-              ? `${call.toolName} is not available in PLAN mode (read-only).`
-              : `${call.toolName} is not allowed in this project.`
-          setRows((prev) => [...prev, {
-            kind: 'tool',
-            id: toolRowId,
-            tool: call.toolName,
-            status: 'denied',
-            detail: message,
-          }])
-          return {
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            input: call.input,
-            result: { type: 'error', error: message },
-            denied: true,
-            error: message,
-          }
-        }
-
-        const input = (call.input ?? {}) as Record<string, unknown>
-        const target = def.target ? def.target(input as never) : undefined
-
-        const decision = checkPermission(
-          { tool: call.toolName, target, description: def.description },
-          permissionConfig,
-        )
-
-        if (decision === 'deny') {
-          const message = `Blocked by the project's deny rules.`
-          setRows((prev) => [...prev, {
-            kind: 'tool',
-            id: toolRowId,
-            tool: call.toolName,
-            target,
-            status: 'denied',
-            detail: message,
-          }])
-          return {
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            input: call.input,
-            result: { type: 'error', error: message },
-            denied: true,
-            error: message,
-          }
-        }
-
-        if (decision === 'ask') {
-          const choice = await requestPermission({
-            tool: call.toolName,
-            target,
-            description: def.description,
-            allowPersist: true,
-          })
-          if (choice === 'no') {
-            const message = 'The user declined this action.'
-            setRows((prev) => [...prev, {
-              kind: 'tool',
-              id: toolRowId,
-              tool: call.toolName,
-              target,
-              status: 'denied',
-              detail: message,
-            }])
-            return {
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              input: call.input,
-              result: { type: 'error', error: message },
-              denied: true,
-              error: message,
-            }
-          }
-        }
-
-        setRows((prev) => [...prev, {
-          kind: 'tool',
-          id: toolRowId,
-          tool: call.toolName,
-          target,
-          status: 'running',
-        }])
-
-        try {
-          const result = await def.execute(input as never, {
-            root: props.root,
-            signal: controller.signal,
-            checkpoint: (filePath) => {
-              checkpoints.snapshot(filePath)
-            },
-            onOutput: (chunk) => {
-              setRows((prev) =>
-                prev.map((r) =>
-                  r.id === toolRowId && r.kind === 'tool'
-                    ? { ...r, detail: (r.detail ?? '') + chunk }
-                    : r,
-                ),
-              )
-            },
-          })
-
-          // Secrets never leave the machine (TOOL-5).
-          const safe =
-            result.type === 'text'
-              ? { type: 'text' as const, text: redactSecrets(result.text) }
-              : result.type === 'error'
-                ? { type: 'error' as const, error: redactSecrets(result.error) }
-                : {
-                    type: 'json' as const,
-                    value: JSON.parse(redactSecrets(JSON.stringify(result.value))),
-                  }
-
-          setRows((prev) => prev.map((r) =>
-            r.id === toolRowId && r.kind === 'tool' ? { ...r, status: 'done' } : r,
-          ))
-
-          session.append({
-            role: 'tool',
-            content: toolResultToText(safe),
-            tool: call.toolName,
-          })
-
-          return {
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            input: call.input,
-            result: safe,
-            denied: false,
-          }
-        } catch (err) {
-          const message = redactSecrets(
-            err instanceof Error ? err.message : String(err),
-          )
-          setRows((prev) => prev.map((r) =>
-            r.id === toolRowId && r.kind === 'tool'
-              ? { ...r, status: 'failed', detail: message }
-              : r,
-          ))
-          return {
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            input: call.input,
-            result: { type: 'error', error: message },
-            denied: false,
-            error: message,
-          }
-        }
-      }
 
       setBusy(true)
       try {
         const role = resolveRole(config, 'code')
-        const toolNames = toolSet.readonly.filter((n) => findTool(n) !== undefined)
-        const sdkTools = toSdkToolSet(toolNames)
-
         const system = buildSystemPrompt({ root: props.root, mode })
         const messages: import('ai').ModelMessage[] = [
           { role: 'system', content: system },
-          { role: 'user', content: userText },
+          { role: 'user', content: toUserMessageContent(prepared) },
         ]
 
-        const result = await runAgent({
+        const result = await runToolAgent({
           model: role.model,
-          tools: sdkTools,
+          root: props.root,
+          mode,
           messages,
           maxSteps: config.limits.maxStepsPerTurn,
           signal: controller.signal,
-          executeTool,
+          permissionConfig: { rules: config.permissions },
+          session,
+          checkpoint: (filePath) => {
+            checkpoints.snapshot(filePath)
+          },
+          askPermission: (request) =>
+            requestPermission({
+              tool: request.tool,
+              target: request.target,
+              description: request.description,
+              allowPersist: request.allowPersist,
+            }),
           events: {
             onTextDelta: (delta) => {
               setRows((prev) =>
@@ -328,8 +177,7 @@ export function App(props: AppProps): React.JSX.Element {
                 ),
               )
             },
-            onToolCall: (call) => {
-              void call
+            onToolCall: () => {
               setRows((prev) =>
                 prev.map((r) =>
                   r.id === assistantRowId && r.kind === 'assistant'
@@ -338,6 +186,59 @@ export function App(props: AppProps): React.JSX.Element {
                 ),
               )
             },
+          },
+          onToolStart: ({ toolCallId, tool, target }) => {
+            setRows((prev) => [
+              ...prev,
+              { kind: 'tool', id: toolCallId, tool, target, status: 'running' },
+            ])
+          },
+          onToolOutput: ({ toolCallId, chunk }) => {
+            setRows((prev) =>
+              prev.map((r) =>
+                r.id === toolCallId && r.kind === 'tool'
+                  ? { ...r, detail: (r.detail ?? '') + chunk }
+                  : r,
+              ),
+            )
+          },
+          onToolEnd: ({ outcome, target }) => {
+            const status = outcome.denied
+              ? 'denied'
+              : outcome.result.type === 'error'
+                ? 'failed'
+                : 'done'
+            const detail =
+              outcome.denied || outcome.result.type === 'error'
+                ? (outcome.error ?? (outcome.result.type === 'error' ? outcome.result.error : ''))
+                : undefined
+
+            setRows((prev) => {
+              const existing = prev.find((r) => r.id === outcome.toolCallId && r.kind === 'tool')
+              if (!existing) {
+                return [
+                  ...prev,
+                  {
+                    kind: 'tool',
+                    id: outcome.toolCallId,
+                    tool: outcome.toolName,
+                    target,
+                    status,
+                    ...(detail ? { detail } : {}),
+                  },
+                ]
+              }
+              return prev.map((r) =>
+                r.id === outcome.toolCallId && r.kind === 'tool'
+                  ? {
+                      ...r,
+                      status,
+                      ...(target ? { target } : {}),
+                      ...(detail ? { detail: r.detail ? `${r.detail}\n${detail}` : detail } : {}),
+                    }
+                  : r,
+              )
+            })
           },
         })
 
@@ -353,28 +254,35 @@ export function App(props: AppProps): React.JSX.Element {
           session.append({ role: 'assistant', content: result.text })
         }
         if (result.aborted) {
-          setRows((prev) => [...prev, {
-            kind: 'notice',
-            id: nextId(),
-            text: 'Interrupted. No partial files were left behind.',
-          }])
+          setRows((prev) => [
+            ...prev,
+            {
+              kind: 'notice',
+              id: nextId(),
+              text: 'Interrupted. No partial files were left behind.',
+            },
+          ])
         }
         if (result.hitStepLimit) {
-          setRows((prev) => [...prev, {
-            kind: 'notice',
-            id: nextId(),
-            text: `Stopped after ${result.steps} steps (limit ${config.limits.maxStepsPerTurn}).`,
-          }])
+          setRows((prev) => [
+            ...prev,
+            {
+              kind: 'notice',
+              id: nextId(),
+              text: `Stopped after ${result.steps} steps (limit ${config.limits.maxStepsPerTurn}).`,
+            },
+          ])
         }
       } catch (err) {
-        const message = redactSecrets(
-          err instanceof Error ? err.message : String(err),
-        )
-        setRows((prev) => [...prev, {
-          kind: 'error',
-          id: nextId(),
-          text: message,
-        }])
+        const message = redactSecrets(err instanceof Error ? err.message : String(err))
+        setRows((prev) => [
+          ...prev,
+          {
+            kind: 'error',
+            id: nextId(),
+            text: message,
+          },
+        ])
       } finally {
         setBusy(false)
         abortRef.current = null
@@ -383,13 +291,50 @@ export function App(props: AppProps): React.JSX.Element {
     [config, mode, props.root, requestPermission],
   )
 
-  // Headless mode: run one prompt and exit.
-  useEffect(() => {
-    if (!props.headlessPrompt || !config) return
-    void runTurn(props.headlessPrompt).then(() => {
-      exit()
-    })
-  }, [config, props.headlessPrompt, runTurn, exit])
+  /** Handle a submitted prompt: slash commands locally, otherwise run a turn. */
+  const handleSubmit = useCallback(
+    (raw: string) => {
+      const command = parseSlashCommand(raw)
+      if (!command) {
+        void runTurn(raw)
+        return
+      }
+
+      const notice = (text: string): void => {
+        setRows((prev) => [...prev, { kind: 'notice', id: nextId(), text }])
+      }
+
+      switch (command.name) {
+        case 'help':
+          notice(
+            SLASH_COMMANDS.map(
+              (c) => `/${c.name}${c.usage ? ` ${c.usage}` : ''} — ${c.description}`,
+            ).join('\n'),
+          )
+          break
+        case 'clear':
+          setRows([])
+          break
+        case 'quit':
+          exit()
+          break
+        case 'mode': {
+          const next = command.args.toLowerCase()
+          if (next === 'plan' || next === 'build') {
+            setMode(next)
+            notice(`Mode: ${next.toUpperCase()}`)
+          } else {
+            notice('Usage: /mode plan|build')
+          }
+          break
+        }
+        default:
+          notice(`Unknown command: /${command.name}. Type /help to see commands.`)
+          break
+      }
+    },
+    [exit, runTurn],
+  )
 
   if (configError) {
     return (
@@ -406,11 +351,7 @@ export function App(props: AppProps): React.JSX.Element {
   return (
     <Box flexDirection="column">
       {rows.length === 0 ? (
-        <Launch
-          version={props.version}
-          sessions={sessions}
-          projectName={projectName}
-        />
+        <Launch version={props.version} sessions={sessions} projectName={projectName} />
       ) : (
         <Chat rows={rows} />
       )}
@@ -422,13 +363,7 @@ export function App(props: AppProps): React.JSX.Element {
             onDecision={(choice, reason) => pending.resolve(choice, reason)}
           />
         ) : (
-          <PromptBox
-            mode={mode}
-            busy={busy}
-            onSubmit={(text) => {
-              void runTurn(text)
-            }}
-          />
+          <PromptBox mode={mode} busy={busy} root={props.root} onSubmit={handleSubmit} />
         )}
       </Box>
 

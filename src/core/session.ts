@@ -114,12 +114,7 @@ export class Session {
       updatedAt: messages[messages.length - 1]?.ts ?? new Date().toISOString(),
       title: first?.content.slice(0, 80) ?? '(empty session)',
     }
-    const session = new Session(
-      meta,
-      meta.title,
-      meta.updatedAt,
-      messages.length,
-    )
+    const session = new Session(meta, meta.title, meta.updatedAt, messages.length)
     return session
   }
 

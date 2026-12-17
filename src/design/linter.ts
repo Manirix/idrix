@@ -37,7 +37,8 @@ export interface LintResult {
   score: string
 }
 
-const FILLER_WORDS = [
+// Phase 7 completes the rules that use these word lists.
+const _FILLER_WORDS = [
   'Elevate',
   'Unleash',
   'Seamless',
@@ -56,7 +57,7 @@ const LoremPatterns = [
 const GRADIENT_REGEX = /linear-gradient|radial-gradient|conic-gradient/gi
 const BACKDROP_FILTER = /backdrop-filter:\s*(?:blur|grayscale|hue-rotate)/gi
 const ROUNDED_2XL = /border-radius:\s*1\.5rem/gi
-const EMOJI_RANGE = /[\u{1F300}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu
+const _EMOJI_RANGE = /[\u{1F300}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu
 
 function findLineForRegexp(index: number, lines: string[]): number {
   for (let i = 0; i < lines.length; i++) {
@@ -87,17 +88,22 @@ export function lintFile(filePath: string): LintResult {
       GRADIENT_REGEX.lastIndex = 0
       return
     }
-    if (BACKDROP_FILTER.exec(line)) hits.push({ rule: 'glassmorphism', file: filePath, line: i + 1 })
+    if (BACKDROP_FILTER.exec(line))
+      hits.push({ rule: 'glassmorphism', file: filePath, line: i + 1 })
     if (ROUNDED_2XL.test(line)) hits.push({ rule: 'rounded-2xl', file: filePath, line: i + 1 })
     // Emoji in JSX / span text / content:
-    if (/[\u{1F300}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u.test(line) || /emoji/i.test(line))
+    if (
+      /[\u{1F300}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u.test(line) ||
+      /emoji/i.test(line)
+    )
       hits.push({ rule: 'emoji-icon', file: filePath, line: i + 1 })
   })
 
   for (const re of LoremPatterns) {
     re.lastIndex = 0
     const m = re.exec(text)
-    if (m) hits.push({ rule: 'lorem-ipsum', file: filePath, line: findLineForRegexp(m.index, lines) })
+    if (m)
+      hits.push({ rule: 'lorem-ipsum', file: filePath, line: findLineForRegexp(m.index, lines) })
   }
 
   // Unique rules only — counts duplicates as one hit.

@@ -7,15 +7,24 @@ import type { SecurityFinding } from './scanner.js'
 export type FilterKey = 'EXFIL' | 'HARDCODED_SECRET'
 
 const defaultExcludes: Record<FilterKey, string[]> = {
-  EXFIL: ['Open redirects', 'Unproven input validation (where proof isn\'t obvious)', 'Generic DoS', 'Rate-limit-only findings'],
+  EXFIL: [
+    'Open redirects',
+    "Unproven input validation (where proof isn't obvious)",
+    'Generic DoS',
+    'Rate-limit-only findings',
+  ],
   HARDCODED_SECRET: [],
 }
 
 /** Return findings excluding those listed under any excluded rule name. */
-export function applyFilters(findings: SecurityFinding[], overrides: Partial<Record<FilterKey, string[]>> = {}): SecurityFinding[] {
+export function applyFilters(
+  findings: SecurityFinding[],
+  overrides: Partial<Record<FilterKey, string[]>> = {},
+): SecurityFinding[] {
   const excludes = new Set<string>(defaultExcludes['EXFIL'])
   for (const [key, list] of Object.entries(overrides) as [FilterKey, string[]][]) {
-    if (list && list.length) excludes.add(...list)
+    void key
+    if (list && list.length) for (const item of list) excludes.add(item)
   }
   return findings.filter((f) => !excludes.has(f.message))
 }

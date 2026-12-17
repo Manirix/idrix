@@ -15,7 +15,14 @@ import { palette } from './theme.js'
 export type ChatRow =
   | { kind: 'user'; id: string; text: string }
   | { kind: 'assistant'; id: string; text: string; streaming?: boolean }
-  | { kind: 'tool'; id: string; tool: string; target?: string; status: 'running' | 'done' | 'failed' | 'denied'; detail?: string }
+  | {
+      kind: 'tool'
+      id: string
+      tool: string
+      target?: string
+      status: 'running' | 'done' | 'failed' | 'denied'
+      detail?: string
+    }
   | { kind: 'error'; id: string; text: string }
   | { kind: 'notice'; id: string; text: string }
 

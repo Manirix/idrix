@@ -19,10 +19,20 @@ import { dirname, basename, join } from 'node:path'
  * On interruption (Ctrl+C) the target file is either fully old or fully new —
  * never half-written (CORE-3).
  */
+export interface AtomicWriteOptions {
+  /**
+   * Test seam: called after the temp file is fully written and before the
+   * atomic rename. Throwing here simulates an interruption (e.g. Ctrl+C) so
+   * tests can assert the target stays intact and the temp file is cleaned up.
+   */
+  beforeRename?: (tmpPath: string) => void
+}
+
 export function writeFileAtomic(
   target: string,
   content: string,
   encoding: BufferEncoding = 'utf8',
+  options?: AtomicWriteOptions,
 ): void {
   const dir = dirname(target)
   if (!existsSync(dir)) {
@@ -31,27 +41,28 @@ export function writeFileAtomic(
   // Same directory as the target so the rename is atomic.
   const tmp = join(dir, `.${basename(target)}.idrix-tmp-${process.pid}-${Date.now()}`)
 
-  let fd: number | undefined
   try {
-    fd = openSync(tmp, 'wx')
-    writeFileSync(fd, content, { encoding })
-    // Flush to disk before the rename so a crash cannot leave a truncated file.
+    let fd: number | undefined
     try {
-      fsyncSync(fd)
-    } catch {
-      // fsync is best-effort; not supported on every platform/filesystem.
-    }
-  } finally {
-    if (fd !== undefined) {
+      fd = openSync(tmp, 'wx')
+      writeFileSync(fd, content, { encoding })
+      // Flush to disk before the rename so a crash cannot leave a truncated file.
       try {
-        closeSync(fd)
+        fsyncSync(fd)
       } catch {
-        /* already closed */
+        // fsync is best-effort; not supported on every platform/filesystem.
+      }
+    } finally {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd)
+        } catch {
+          /* already closed */
+        }
       }
     }
-  }
 
-  try {
+    options?.beforeRename?.(tmp)
     renameSync(tmp, target)
   } catch (err) {
     try {

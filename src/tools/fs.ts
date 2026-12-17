@@ -237,9 +237,7 @@ export const globTool: ToolDefinition<{ pattern: string; path?: string }> = {
     const rules = loadIgnoreRules(ctx.root)
     const matches = globFiles(base, ctx.root, input.pattern, rules)
     return textResult(
-      matches.length === 0
-        ? `No files matched ${input.pattern}`
-        : matches.join('\n'),
+      matches.length === 0 ? `No files matched ${input.pattern}` : matches.join('\n'),
     )
   },
 }
@@ -301,9 +299,7 @@ export const grepTool: ToolDefinition<{
       }
     }
 
-    return textResult(
-      out.length === 0 ? `No matches for ${input.pattern}` : out.join('\n'),
-    )
+    return textResult(out.length === 0 ? `No matches for ${input.pattern}` : out.join('\n'))
   },
 }
 

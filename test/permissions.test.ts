@@ -35,12 +35,8 @@ describe('checkPermission', () => {
         deny: ['bash(rm -rf *)'],
       }),
     }
-    expect(
-      checkPermission({ tool: 'bash', target: 'npm test' }, cfg),
-    ).toBe('allow')
-    expect(
-      checkPermission({ tool: 'bash', target: 'npm run build' }, cfg),
-    ).toBe('allow')
+    expect(checkPermission({ tool: 'bash', target: 'npm test' }, cfg)).toBe('allow')
+    expect(checkPermission({ tool: 'bash', target: 'npm run build' }, cfg)).toBe('allow')
     expect(checkPermission({ tool: 'bash', target: 'rm -rf /' }, cfg)).toBe('deny')
     expect(checkPermission({ tool: 'bash', target: 'curl example.com' }, cfg)).toBe('ask')
   })

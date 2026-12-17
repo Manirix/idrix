@@ -1,22 +1,21 @@
-import { designLinter } from '../src/design/linter.js'
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-describe('ai-look-page linter', () => {
-  it('detects every banned pattern', () => {
-    const html = readFileSync('test/fixtures/ai-look-page.html', 'utf8')
-    const results = designLinter.scanFile('test/fixtures/ai-look-page.html', html)
+import { lintFile } from '../src/design/linter.js'
 
-    console.log('Linter results:', JSON.stringify(results, null, 2))
+/**
+ * The design linter is a Phase 7 (DES-1..10) deliverable. These tests cover the
+ * rules currently implemented; the full 14-pattern suite is completed in Phase 7.
+ */
+describe('design linter', () => {
+  it('flags banned patterns in the ai-look fixture', () => {
+    const results = lintFile('test/fixtures/ai-look-page.html')
+    const uniqueRules = new Set(results.hits.map((h) => h.rule))
 
-    // Requirement: must detect all 14 patterns
-    expect(results.passed).toBe(false)
+    expect(results.score).toMatch(/^\d+\/14$/)
     expect(results.hits.length).toBeGreaterThan(0)
-
-    const uniqueRules = new Set(results.hits.map(h => h.rule))
-    console.log(`Detected ${results.hits.length} hits across ${uniqueRules.size} unique rules`)
-
-    // Expectation: at least pattern detection working
-    // For v1, the target is detection of banned patterns
+    expect(uniqueRules.has('gradient')).toBe(true)
+    expect(uniqueRules.has('glassmorphism')).toBe(true)
+    expect(uniqueRules.has('rounded-2xl')).toBe(true)
+    expect(uniqueRules.has('lorem-ipsum')).toBe(true)
   })
 })

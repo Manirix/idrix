@@ -1,11 +1,12 @@
 import type {
-  LanguageModelV4,
-  LanguageModelV4CallOptions,
-  LanguageModelV4GenerateResult,
-  LanguageModelV4Prompt,
-  LanguageModelV4StreamPart,
-  LanguageModelV4StreamResult,
-} from 'ai'
+  LanguageModelV3,
+  LanguageModelV3CallOptions,
+  LanguageModelV3GenerateResult,
+  LanguageModelV3Prompt,
+  LanguageModelV3StreamPart,
+  LanguageModelV3StreamResult,
+  LanguageModelV3Usage,
+} from '@ai-sdk/provider'
 
 /**
  * A mock language model for agent-loop tests.
@@ -15,7 +16,7 @@ import type {
  *   { type: 'text', text }                 → the model answers with text
  *   { type: 'tool', toolName, input }      → the model requests a tool
  *
- * The mock implements the LanguageModelV4 interface (the version AI SDK v7
+ * The mock implements the LanguageModelV3 interface (the version AI SDK v6
  * drives natively), so `streamText` consumes the stream as-is.
  */
 
@@ -27,12 +28,17 @@ export interface MockStep {
 }
 
 export interface MockModelCall {
-  prompt: LanguageModelV4Prompt
+  prompt: LanguageModelV3Prompt
   tools: unknown
 }
 
-export class MockLanguageModel implements LanguageModelV4 {
-  readonly specificationVersion = 'v4'
+const USAGE: LanguageModelV3Usage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 5, text: 5, reasoning: 0 },
+}
+
+export class MockLanguageModel implements LanguageModelV3 {
+  readonly specificationVersion = 'v3' as const
   readonly provider = 'mock'
   readonly modelId = 'mock-model'
   readonly supportedUrls: Record<string, RegExp[]> = {}
@@ -44,7 +50,7 @@ export class MockLanguageModel implements LanguageModelV4 {
 
   constructor(private readonly steps: MockStep[]) {}
 
-  doStream(options: LanguageModelV4CallOptions): LanguageModelV4StreamResult {
+  async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
     this.calls.push({ prompt: options.prompt, tools: options.tools })
 
     const step = this.steps[this.stepIndex] ?? { type: 'text', text: 'done' }
@@ -52,7 +58,7 @@ export class MockLanguageModel implements LanguageModelV4 {
 
     const parts = buildParts(step, this.stepIndex)
 
-    const stream = new ReadableStream<LanguageModelV4StreamPart>({
+    const stream = new ReadableStream<LanguageModelV3StreamPart>({
       start(controller) {
         for (const part of parts) controller.enqueue(part)
         controller.close()
@@ -62,37 +68,36 @@ export class MockLanguageModel implements LanguageModelV4 {
     return { stream, request: {}, response: { headers: {} } }
   }
 
-  doGenerate(options: LanguageModelV4CallOptions): LanguageModelV4GenerateResult {
+  async doGenerate(options: LanguageModelV3CallOptions): Promise<LanguageModelV3GenerateResult> {
     this.calls.push({ prompt: options.prompt, tools: options.tools })
 
     const step = this.steps[this.stepIndex] ?? { type: 'text', text: 'done' }
     this.stepIndex += 1
 
-    const parts = buildParts(step, this.stepIndex)
-    const content = parts
-      .filter(
-        (p): p is Extract<LanguageModelV4StreamPart, { type: 'text-delta' }> =>
-          p.type === 'text-delta',
-      )
-      .map((p) => ({ type: 'text' as const, text: p.delta }))
+    const content: LanguageModelV3GenerateResult['content'] =
+      step.type === 'text'
+        ? [{ type: 'text', text: step.text ?? '' }]
+        : [
+            {
+              type: 'tool-call',
+              toolCallId: `call-${this.stepIndex}`,
+              toolName: step.toolName ?? 'read_file',
+              input: JSON.stringify(step.input ?? {}),
+            },
+          ]
 
     return {
       content,
-      finishReason: { unified: 'stop', raw: undefined },
-      usage: {
-        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-        outputTokens: { total: 5, text: 5, reasoning: 0 },
-      },
+      finishReason: { unified: step.type === 'tool' ? 'tool-calls' : 'stop', raw: undefined },
+      usage: USAGE,
       warnings: [],
     }
   }
 }
 
 /** Build the stream parts for one scripted step. */
-function buildParts(step: MockStep, index: number): LanguageModelV4StreamPart[] {
-  const parts: LanguageModelV4StreamPart[] = [
-    { type: 'stream-start', warnings: [] },
-  ]
+function buildParts(step: MockStep, index: number): LanguageModelV3StreamPart[] {
+  const parts: LanguageModelV3StreamPart[] = [{ type: 'stream-start', warnings: [] }]
 
   if (step.type === 'text') {
     parts.push(
@@ -102,30 +107,19 @@ function buildParts(step: MockStep, index: number): LanguageModelV4StreamPart[] 
     )
   } else {
     const toolCallId = `call-${index}`
-    parts.push(
-      { type: 'tool-input-start', id: toolCallId, toolName: step.toolName ?? 'read_file' },
-      {
-        type: 'tool-call',
-        toolCallId,
-        toolName: step.toolName ?? 'read_file',
-        // The V4 wire format carries the input as a JSON string; the SDK
-        // parses it back into an object before handing it to the caller.
-        input: JSON.stringify(step.input ?? {}),
-        providerExecuted: false,
-      },
-    )
+    parts.push({
+      type: 'tool-call',
+      toolCallId,
+      toolName: step.toolName ?? 'read_file',
+      input: JSON.stringify(step.input ?? {}),
+      providerExecuted: false,
+    })
   }
 
   parts.push({
     type: 'finish',
-    finishReason: {
-      unified: step.type === 'tool' ? 'tool-calls' : 'stop',
-      raw: undefined,
-    },
-    usage: {
-      inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-      outputTokens: { total: 5, text: 5, reasoning: 0 },
-    },
+    finishReason: { unified: step.type === 'tool' ? 'tool-calls' : 'stop', raw: undefined },
+    usage: USAGE,
   })
 
   return parts

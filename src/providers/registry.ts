@@ -105,10 +105,7 @@ function defaultBaseUrl(type: ProviderConfig['type']): string {
  * Resolve the model for a role (e.g. "code", "planner", "fast").
  * Roles map to a provider + model in the config.
  */
-export function resolveRole(
-  config: IdrixConfig,
-  role: string,
-): ResolvedModel {
+export function resolveRole(config: IdrixConfig, role: string): ResolvedModel {
   const roleConfig = config.roles[role]
   if (!roleConfig) {
     throw new Error(

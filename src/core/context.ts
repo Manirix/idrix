@@ -84,9 +84,7 @@ export function buildSystemPrompt(options: ContextOptions): string {
 
   const memory = loadProjectMemory(options.root)
   if (memory) {
-    parts.push(
-      '\nProject notes (IDRIX.md):\n' + wrapUntrusted(memory, 'IDRIX.md'),
-    )
+    parts.push('\nProject notes (IDRIX.md):\n' + wrapUntrusted(memory, 'IDRIX.md'))
   }
 
   if (options.extra) {

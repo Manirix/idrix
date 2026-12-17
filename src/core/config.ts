@@ -16,14 +16,7 @@ import { readFileSync, existsSync } from 'node:fs'
  */
 
 export const providerSchema = z.object({
-  type: z.enum([
-    'openrouter',
-    'google',
-    'openai-compatible',
-    'openai',
-    'anthropic',
-    'ollama',
-  ]),
+  type: z.enum(['openrouter', 'google', 'openai-compatible', 'openai', 'anthropic', 'ollama']),
   apiKeyEnv: z.string().optional(),
   baseURL: z.string().optional(),
   /** Static key. Discouraged; env var is preferred. Never logged. */
@@ -41,13 +34,11 @@ export type RoleConfig = z.infer<typeof roleSchema>
 
 export const configSchema = z.object({
   providers: z.record(z.string(), providerSchema).default({}),
-  roles: z
-    .record(z.string(), roleSchema)
-    .default({
-      code: { provider: 'openrouter', model: 'openrouter/free' },
-      planner: { provider: 'openrouter', model: 'openrouter/free' },
-      fast: { provider: 'openrouter', model: 'openrouter/free' },
-    }),
+  roles: z.record(z.string(), roleSchema).default({
+    code: { provider: 'openrouter', model: 'openrouter/free' },
+    planner: { provider: 'openrouter', model: 'openrouter/free' },
+    fast: { provider: 'openrouter', model: 'openrouter/free' },
+  }),
   fallback: z.array(z.string()).default([]),
   limits: z
     .object({
@@ -104,16 +95,13 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 /** Deep merge plain objects; arrays and scalars are replaced, not concatenated. */
 export function mergeConfig<T>(base: T, override: unknown): T {
   if (!isPlainObject(base) || !isPlainObject(override)) {
-    return (override === undefined ? base : (override as T))
+    return override === undefined ? base : (override as T)
   }
   const out: Record<string, unknown> = { ...base }
   for (const [key, value] of Object.entries(override)) {
     if (value === undefined) continue
     const current = out[key]
-    out[key] =
-      isPlainObject(current) && isPlainObject(value)
-        ? mergeConfig(current, value)
-        : value
+    out[key] = isPlainObject(current) && isPlainObject(value) ? mergeConfig(current, value) : value
   }
   return out as T
 }
