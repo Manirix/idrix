@@ -81,7 +81,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
       for (const entry of chain) {
         assertModelCapabilities(
           entry.capabilities,
-          { tools: true, vision: hasImages },
+          { tools: true, vision: hasImages, streaming: true },
           `${entry.providerName}/${entry.modelId}`,
         )
       }
