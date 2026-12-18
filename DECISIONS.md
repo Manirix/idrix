@@ -597,3 +597,224 @@ fresh-process `dist/cli.js undo`, fresh session load) and
 shipped in Phase 2 (kept for later phases): `idrix init` provider wizard,
 skills/MCP/web tools, design engine, git integration, token-budget context
 management, auto/audit trust gates.
+
+---
+
+## D-032 — Provider registry, roles, capability presets and free setups (PROV-1, PROV-2, PROV-3, PROV-6)
+
+**Context.** Phase 3 needs one model interface across paid, free-tier and
+local providers, per-model capabilities and role routing without making every
+provider a special case in the agent loop.
+
+**Decision.**
+
+- `src/providers/registry.ts` supports `openrouter`, `google` (Gemini),
+  `openai`, `anthropic`, `deepseek`, `moonshot` (Kimi), `openai-compatible`,
+  `ollama` and `lmstudio`. OpenRouter, Google and Anthropic use their AI SDK
+  provider packages; the remaining families use `@ai-sdk/openai-compatible`
+  with default base URLs and API-key env names from `src/providers/presets.ts`.
+- API-key resolution order is explicit config `apiKey`, the env var named by
+  `apiKeyEnv` (or the provider type's default env var when omitted), then the
+  credentials store keyed by provider config name. Resolved keys are
+  registered with `redact.ts` so error/output paths mask them.
+- Roles: `code` for normal BUILD turns, `planner` for PLAN turns, `vision`
+  only when the prompt has image attachments (taking precedence over
+  `planner`), and `fast` as a configurable lightweight/fallback role.
+- Capability resolution is safe defaults → built-in model preset →
+  `models["provider/model"]` → `models["providerType/model"]`. Flags cover
+  `tools`, `vision`, `streaming`, `contextWindow`, token prices and `free`.
+  `assertModelCapabilities` rejects models missing required tool calling or
+  streaming, and image turns missing vision, with a clear
+  `ModelCapabilityError`; tool-less models are rejected rather than given a
+  separate text protocol.
+- Free presets are OpenRouter free models, Gemini free tier, Ollama local and
+  LM Studio local, each carrying its model, key policy and known typical
+  limits for display in the wizard. Paid templates exist for provider setup.
+
+**Consequence.** Adding providers is config or CLI work, and switching the
+`code` role to another provider is a config edit. Residual risk: built-in
+context/pricing presets are approximate snapshots and can be overridden under
+`models` in config.
+
+---
+
+## D-033 — 429 backoff and fallback chain (PROV-4)
+
+**Context.** Free tiers rate-limit frequently and a stopped turn loses work.
+
+**Decision.** `src/providers/fallback.ts` implements a `LanguageModelV3`
+wrapper (`FallbackLanguageModel`) over the primary role model plus the
+configured `fallback` entries (role names or `provider/model`, deduplicated).
+A rate-limit error is detected from 429 status fields, nested causes/errors or
+rate-limit message shapes. Each model gets one backoff retry by default (base
+500 ms, exponential); after retries are exhausted the wrapper moves to the
+next model. Non-rate-limit errors and aborts propagate immediately. The agent
+sets `maxRetries: 0` on `streamText` so the SDK does not hide 429s. Retry and
+switch events become TUI notices and headless warnings, and `activeModel`
+reports the model that actually served the turn for cost accounting. Both the
+TUI and headless assert capabilities for every model in the chain before the
+turn.
+
+**Consequence.** A forced 429 on the primary continues on the next configured
+model, while config/auth bugs are not silently masked. Residual choices:
+`Retry-After` is not parsed; the retry count/base delay are internal defaults
+(covered by unit tests).
+
+---
+
+## D-034 — Token usage, estimated cost and `/cost` (PROV-7)
+
+**Context.** Users on mixed free and paid roles need to see usage per
+session without a network pricing service.
+
+**Decision.** `runAgent` sums `totalUsage` from each finish part into
+`result.usage`. `Session.recordUsage` appends a redacted `system` control
+record with `meta.kind = 'usage'` (ignored by `activeMessages`), so
+`Session.usage()` reconstructs totals and per-model records after
+`/resume`. `estimateUsageCost` returns `{ costUSD: 0, free: true }` when the
+model is flagged `free`, computes from `inputCostPerMTok`/`outputCostPerMTok`
+when both prices exist, and returns `costUSD: null` ("pricing unknown") when
+pricing is absent. `/cost` prints totals and a per-model breakdown with
+estimated USD; the status bar shows a compact label (`free`,
+`pricing unknown`/tokens, or USD) once usage exists. Cost is recorded against
+`FallbackLanguageModel.activeModel` when fallback served the turn.
+
+**Consequence.** `/cost` works offline and survives restarts. Estimates are
+labeled as estimates; unknown pricing is surfaced instead of guessed. Local
+and `:free` models are marked free automatically; other models stay
+"pricing unknown" until prices are set under `models`.
+
+---
+
+## D-035 — Automatic context compaction near the per-model window (CORE-5)
+
+**Context.** Long sessions on 32k free models must keep working without user
+intervention, while `/compact` already has an append-only deterministic
+summary mechanism.
+
+**Decision.** `src/core/contextBudget.ts` estimates tokens locally (roughly
+4 chars/token plus fixed allowances for images/tool records/message
+overhead). The threshold is
+`max(256, min(floor(window * autoCompactAt), window - reserveTokens))`, with
+defaults `autoCompactAt = 0.8` and `contextReserveTokens = 2048` (config
+validation clamps the fraction to 0.1–0.95). `contextWindow` comes from the
+model's capability preset or `models` override. Before each TUI turn,
+`autoCompactSession` adds the system prompt and upcoming user message as
+extra tokens and calls the existing append-only `Session.compact` control
+record (deterministic summary + most recent 4 messages, bounded summary
+length) up to four rounds until under budget, then shows a notice. Headless
+is single-turn per process, so it has no prior conversation to compact; the
+same budget estimator and session compaction helpers are unit-tested.
+
+**Consequence.** A long 32k-model session stays bounded while the original
+JSONL records remain append-only and `/resume` replays the same compacted
+state. Summaries are extractive, not model-generated; budget estimates are
+approximate rather than a tokenizer.
+
+---
+
+## D-036 — Setup CLI, provider management and credential hardening (PROV-1, PROV-3, PROV-5)
+
+**Context.** PROV-1 requires config or CLI provider add, PROV-3 requires a
+free-tier `idrix init` flow, and PROV-5 requires owner-only key storage that
+never leaks into config or output.
+
+**Decision.**
+
+- `src/core/setup.ts` owns config/credential mutations; `src/cli.ts` exposes
+  `idrix init` and `idrix providers list|add|remove`.
+- `idrix init` is an interactive wizard when attached to a TTY: it displays
+  the free presets and their limits, prompts for a key only for remote presets
+  when the env var is not already set, and offers to store a pasted key.
+  Non-interactive use is `idrix init --preset <id>` with optional
+  `--name/--model/--base-url/--api-key-env/--role/--fallback`, `--key-stdin`
+  or `--no-key`. Running without a preset without a TTY (or with
+  `--non-interactive`/`--yes`) exits with a clear error instead of hanging.
+  `idrix providers add` supports the same flags plus `--type`; `remove`
+  cleans matching roles/fallback entries and optionally `--forget-key`.
+- Config writes use `writeFileAtomic` to `~/.idrix/config.json` only.
+  Prefer env vars or credentials store; setup commands never write secrets to
+  config. `setCredential`/`removeCredential` write the credentials file
+  atomically with temp-file mode `0600` plus `chmod 0600` on POSIX
+  (Windows relies on profile ACLs). `writeFileAtomic` gained an optional
+  `mode` for this. Credentials parse errors do not echo file contents.
+  `providers list` shows provider/role/fallback/key-status metadata and never
+  key values.
+- Provider type/name resolution and role expansion (`all` → all four roles)
+  are validated; unknown types/roles/names and missing `openai-compatible`
+  base URLs fail with actionable messages. CLI errors pass through
+  `redactSecrets`.
+
+**Consequence.** Setup is scriptable and testable without a TTY, and keys
+stay out of config/list output/logs. Not implemented: OS keychain storage
+(`~/.idrix/credentials` is the only secure file store for now).
+
+---
+
+## D-037 — Phase 3 verification and documentation
+
+**Context.** Phase 3's "Done when" checks are cross-process behaviors (config
+edit switch, forced 429 fallback, secret-free session logs) plus provider,
+role, cost and compaction behavior.
+
+**Decision.** `test/phase3-acceptance.test.ts` builds a local OpenAI-compatible
+mock server and drives fresh `dist/cli.js` processes via `-p`:
+1. switching the `code` role between two configured providers needs only a
+   config edit;
+2. a forced 429 produces a backoff retry on the primary, then fallback to the
+   configured next model (request paths, models and delay asserted);
+3. a key echoed by a mock server is redacted from stdout/stderr and a grep of
+   all session JSONL files finds no secret and does find `[REDACTED]`.
+`scripts/verify-phase3.mjs` runs that suite with Vitest's JSON reporter and
+prints one PASS/FAIL line per check. Unit tests cover setup/wizard/CLI,
+credentials, capabilities, fallback, cost and context budget. README now
+documents only shipped Phase 3 commands/providers/roles/fallback/cost/
+compaction and keeps the iDrix Technology S.A. disclaimer; Phase 2 verifier
+still passes.
+
+**Consequence.** Phase 3 verification is offline, repeatable locally and on
+the cross-platform CI matrix. Not started in Phase 3: Phase 4+ work (design
+engine, skills/MCP/web tools, security audit, subagents, team workflow,
+keychain integration).
+
+---
+
+## D-038 — Phase 3 parity: context, model, status/doctor and session fork/rename/export (CTX-1, CTX-2, CFG-2, SESS-3, UX-6)
+
+**Context.** `PARITY_GAPS.md` is not present in the repository, so the Phase 3
+parity additions from plan §4.2 use the smallest reasonable behaviour while
+keeping sessions append-only and tests offline.
+
+**Decision.**
+
+- CTX-1 `/context`: `contextReport`/`formatContextReport` estimate the active
+  conversation plus the system prompt against the selected role's
+  `contextWindow` and the configured auto-compact budget using the same
+  helpers as CORE-5.
+- CTX-2 prompt-cache layout: `buildSystemPrompt` stays byte-stable for a given
+  mode and memory files; the changing task list is appended to the newest user
+  message by `appendTurnContext` instead of being injected into the system
+  prompt (so the cached prefix stays intact between turns).
+- CFG-2 `/model`: with no arguments lists roles and providers; `/model [role]
+  provider/model` switches a role for the current session only (config file
+  unchanged). Provider names and model ids containing `/` are parsed and
+  validated.
+- SESS-3: `/rename <title>` appends a `meta.kind='title'` control record;
+  `/fork [title]` copies the append-only JSONL into a new session with a title
+  record and independent future; `/export [path]` writes a Markdown transcript
+  atomically (default `idrix-session-<id>.md`). Session load and `listSessions`
+  resolve titles by replaying title records. Rename/fork titles are redacted
+  before storage or display, and session create/fork/export writes are atomic.
+- UX-6: `/status` prints mode, permissions, gates, session and usage plus role
+  assignments; `/doctor` performs read-only checks for Node >= 20, config,
+  provider key availability (presence only, never values), role/provider
+  references and required `tools`/`streaming` capabilities, plus credentials
+  file permissions on POSIX. `/help` lists all commands from `SLASH_COMMANDS`.
+- `createModel` falls back to the provider type's default env var when
+  `apiKeyEnv` is omitted, matching the documented key resolution order.
+
+**Consequence.** All Phase 3 parity items are reachable from the TUI and tested
+offline in `test/parity.test.ts`; status/doctor never print keys. `/model`
+changes are session-scoped by design (persist with a config edit or `idrix
+providers add`). Not implemented beyond the minimal semantics because the
+parity document is absent (e.g. JSON export, cross-project session search).
