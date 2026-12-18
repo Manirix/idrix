@@ -1,5 +1,6 @@
 import { stepCountIs, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
 
+import { emptyUsage, type TokenUsage } from './cost.js'
 import { toolResultToText, type ToolResult } from '../tools/index.js'
 
 /**
@@ -71,6 +72,8 @@ export interface AgentResult {
   hitStepLimit: boolean
   /** Non-fatal problems worth surfacing (e.g. a malformed tool call). */
   warnings: string[]
+  /** Summed token usage across every model call in this turn. */
+  usage: TokenUsage
 }
 
 /** PRD §6: malformed tool calls retried 2x. Kept as comment only. */
@@ -79,6 +82,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   const { model, tools, messages, maxSteps, signal, executeTool, events } = options
 
   const warnings: string[] = []
+  const usage = emptyUsage()
   let steps = 0
   let lastText = ''
   let aborted = false
@@ -98,6 +102,9 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       tools,
       stopWhen: stepCountIs(1),
       abortSignal: signal,
+      // Rate-limit retries are handled by the fallback wrapper (PROV-4), so
+      // the SDK must not retry underneath us and hide 429s.
+      maxRetries: 0,
     })
 
     let stepText = ''
@@ -126,6 +133,15 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
             warnings.push(describeError(part.error))
             break
           }
+          case 'finish': {
+            const totals = part.totalUsage
+            const input = totals.inputTokens ?? 0
+            const output = totals.outputTokens ?? 0
+            usage.inputTokens += input
+            usage.outputTokens += output
+            usage.totalTokens += totals.totalTokens ?? input + output
+            break
+          }
           default:
             break
         }
@@ -145,7 +161,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
     if (toolCalls.length === 0) {
       // The model answered with text only — the turn is done.
-      return { text: lastText, steps, aborted: false, hitStepLimit: false, warnings }
+      return { text: lastText, steps, aborted: false, hitStepLimit: false, warnings, usage }
     }
 
     // Preserve the assistant message containing the tool calls.
@@ -190,6 +206,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     aborted,
     hitStepLimit: !aborted && steps >= maxSteps,
     warnings,
+    usage,
   }
 }
 

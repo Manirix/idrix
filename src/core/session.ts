@@ -10,6 +10,7 @@ import { join } from 'node:path'
 
 import { compactActiveMessages, type CompactResult } from './compact.js'
 import { globalDir } from './config.js'
+import { summarizeUsage, type UsageRecord, type UsageSummary } from './cost.js'
 import { redactSecrets, redactValue } from './redact.js'
 import { loadTodoState, type TodoItem } from './todo.js'
 
@@ -247,11 +248,12 @@ export class Session {
   }
 
   /** SESS-2 — summarize older turns and keep the most recent ones. */
-  compact(focus?: string, keepRecent = 4): SessionCompactResult {
+  compact(focus?: string, keepRecent = 4, maxChars?: number): SessionCompactResult {
     const active = this.messages()
     const result = compactActiveMessages(active, {
       ...(focus !== undefined && focus.trim() !== '' ? { focus } : {}),
       keepRecent,
+      ...(maxChars !== undefined ? { maxChars } : {}),
     })
     if (result.removedCount === 0) {
       return { ...result, ...(focus !== undefined ? { focus } : {}) }
@@ -269,6 +271,48 @@ export class Session {
     return { ...result, ...(focus !== undefined ? { focus } : {}) }
   }
 
+  /** PROV-7 — persist one turn's token usage and estimated cost (redacted). */
+  recordUsage(record: UsageRecord): void {
+    this.append({
+      role: 'system',
+      content: `[usage] ${record.provider}/${record.model}`,
+      meta: {
+        kind: 'usage',
+        provider: record.provider,
+        model: record.model,
+        inputTokens: record.inputTokens,
+        outputTokens: record.outputTokens,
+        totalTokens: record.totalTokens,
+        costUSD: record.costUSD,
+        free: record.free,
+      },
+    })
+  }
+
+  /** Aggregate usage/cost records for this session (survives restart). */
+  usage(): UsageSummary {
+    const records: UsageRecord[] = []
+    for (const message of this.rawMessages()) {
+      if (message.role !== 'system' || message.meta?.kind !== 'usage') continue
+      const meta = message.meta
+      if (typeof meta.provider !== 'string' || typeof meta.model !== 'string') continue
+      const inputTokens = numberOrZero(meta.inputTokens)
+      const outputTokens = numberOrZero(meta.outputTokens)
+      const totalTokens = numberOrZero(meta.totalTokens) || inputTokens + outputTokens
+      const costUSD = typeof meta.costUSD === 'number' ? meta.costUSD : null
+      records.push({
+        provider: meta.provider,
+        model: meta.model,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        costUSD,
+        free: meta.free === true,
+      })
+    }
+    return summarizeUsage(records)
+  }
+
   get meta(): SessionMeta {
     return {
       id: this.id,
@@ -278,6 +322,10 @@ export class Session {
       title: this.title,
     }
   }
+}
+
+function numberOrZero(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
 }
 
 /** Read every message record of a session from its JSONL file. */
