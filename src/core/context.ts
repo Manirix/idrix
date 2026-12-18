@@ -1,15 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { globalDir } from './config.js'
 import type { Mode } from './modes.js'
 
 /**
  * System prompt assembly.
  *
- * The prompt is assembled from a fixed base + the project's IDRIX.md + the
- * current mode's rules. Anything read from disk (IDRIX.md, skills, web pages)
- * is treated as UNTRUSTED DATA and wrapped in delimiters, so content in those
- * files cannot pose as instructions from Idrix itself (SEC-4).
+ * The prompt is assembled from a fixed base + IDRIX.md memory files (MEM-1:
+ * user, project and local scopes) + the current mode's rules. Anything read
+ * from disk (IDRIX.md, skills, web pages) is treated as UNTRUSTED DATA and
+ * wrapped in delimiters, so content in those files cannot pose as instructions
+ * from Idrix itself (SEC-4).
  */
 
 export const UNTRUSTED_OPEN = '<<<UNTRUSTED_DATA>>>'
@@ -58,16 +60,15 @@ export function wrapUntrusted(content: string, label: string): string {
   ].join('\n')
 }
 
-export interface ContextOptions {
-  root: string
-  mode: Mode
-  /** Extra guidance for the current turn (e.g. the todo list). */
-  extra?: string
+export type MemoryScopeName = 'user' | 'project' | 'local'
+
+export interface MemoryScope {
+  scope: MemoryScopeName
+  path: string
+  content: string
 }
 
-/** Read the project's IDRIX.md, if present. */
-export function loadProjectMemory(root: string): string | undefined {
-  const path = join(root, 'IDRIX.md')
+function readMemoryFile(path: string): string | undefined {
   if (!existsSync(path)) return undefined
   try {
     const text = readFileSync(path, 'utf8').trim()
@@ -77,14 +78,63 @@ export function loadProjectMemory(root: string): string | undefined {
   }
 }
 
+/**
+ * MEM-1 memory scopes, loaded in this order:
+ *   user    ~/.idrix/IDRIX.md      (personal notes across projects)
+ *   project <root>/IDRIX.md        (shared project notes; created by /init)
+ *   local   <root>/IDRIX.local.md  (machine-local notes, not checked in)
+ */
+export function loadMemoryScopes(
+  root: string,
+  options: { globalDir?: string } = {},
+): MemoryScope[] {
+  const home = options.globalDir ?? globalDir()
+  const candidates: Array<{ scope: MemoryScopeName; path: string }> = [
+    { scope: 'user', path: join(home, 'IDRIX.md') },
+    { scope: 'project', path: join(root, 'IDRIX.md') },
+    { scope: 'local', path: join(root, 'IDRIX.local.md') },
+  ]
+  const out: MemoryScope[] = []
+  for (const candidate of candidates) {
+    const content = readMemoryFile(candidate.path)
+    if (content !== undefined) out.push({ ...candidate, content })
+  }
+  return out
+}
+
+export interface ContextOptions {
+  root: string
+  mode: Mode
+  /** Extra guidance for the current turn (e.g. the todo list). */
+  extra?: string
+  /** Override the global ~/.idrix directory (tests). */
+  globalDir?: string
+}
+
+/** Read the project's IDRIX.md, if present. */
+export function loadProjectMemory(root: string): string | undefined {
+  return readMemoryFile(join(root, 'IDRIX.md'))
+}
+
+const SCOPE_LABELS: Record<MemoryScopeName, string> = {
+  user: 'User notes (user scope IDRIX.md):',
+  project: 'Project notes (project scope IDRIX.md):',
+  local: 'Local notes (local scope IDRIX.local.md):',
+}
+
 /** Build the system prompt for the current turn. */
 export function buildSystemPrompt(options: ContextOptions): string {
   const parts: string[] = [BASE_PROMPT]
   parts.push(options.mode === 'plan' ? PLAN_RULES : BUILD_RULES)
 
-  const memory = loadProjectMemory(options.root)
-  if (memory) {
-    parts.push('\nProject notes (IDRIX.md):\n' + wrapUntrusted(memory, 'IDRIX.md'))
+  const scopes = loadMemoryScopes(options.root, {
+    ...(options.globalDir !== undefined ? { globalDir: options.globalDir } : {}),
+  })
+  for (const memory of scopes) {
+    parts.push(
+      `\n${SCOPE_LABELS[memory.scope]}\n` +
+        wrapUntrusted(memory.content, `${memory.scope} IDRIX.md`),
+    )
   }
 
   if (options.extra) {

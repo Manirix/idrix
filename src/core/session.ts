@@ -8,14 +8,21 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { compactActiveMessages, type CompactResult } from './compact.js'
 import { globalDir } from './config.js'
-import { redactSecrets } from './redact.js'
+import { redactSecrets, redactValue } from './redact.js'
+import { loadTodoState, type TodoItem } from './todo.js'
 
 /**
- * Session history (HIST-1).
+ * Session history (HIST-1, SESS-1, SESS-2).
  *
  * A session is an append-only JSONL file: <~/.idrix/sessions>/<id>.jsonl.
  * Append-only means a crash can lose the last line but never corrupt the rest.
+ *
+ * Rewinds and compactions are also appended as control records (role `system`
+ * with `meta.kind` = `rewind` / `compact`) so `/rewind` and `/compact` never
+ * have to rewrite or truncate the file. `activeMessages()` replays the control
+ * records to produce the current conversation.
  *
  * Secrets are redacted before anything is written (PROV-5).
  */
@@ -27,7 +34,7 @@ export interface SessionMessage {
   ts: string
   /** Tool name, when role is 'tool'. */
   tool?: string
-  /** Extra structured data (e.g. todo list state). */
+  /** Extra structured data (e.g. todo list state, rewind/compact markers). */
   meta?: Record<string, unknown>
 }
 
@@ -49,11 +56,25 @@ export interface SessionSummary {
   messageCount: number
 }
 
+export interface RewindResult {
+  removed: number
+  kept: number
+}
+
+export interface SessionCompactResult extends CompactResult {
+  focus?: string
+}
+
 export function sessionsDir(): string {
   return join(globalDir(), 'sessions')
 }
 
 export function sessionPath(id: string): string {
+  // Session ids come from user input at `/resume <id>`; never allow path
+  // separators or traversal into the sessions directory.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) || id.includes('..')) {
+    throw new Error(`Idrix: invalid session id "${id}".`)
+  }
   return join(sessionsDir(), `${id}.jsonl`)
 }
 
@@ -62,6 +83,55 @@ export function newSessionId(now: Date = new Date()): string {
   const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const rand = Math.random().toString(36).slice(2, 8)
   return `${stamp}-${rand}`
+}
+
+function isSessionMessage(value: unknown): value is SessionMessage {
+  if (typeof value !== 'object' || value === null) return false
+  const rec = value as Record<string, unknown>
+  return (
+    typeof rec.role === 'string' &&
+    ['user', 'assistant', 'tool', 'system'].includes(rec.role) &&
+    typeof rec.content === 'string' &&
+    typeof rec.ts === 'string'
+  )
+}
+
+/**
+ * Replay control records to produce the active conversation.
+ *   - `rewind` keeps the first N active messages.
+ *   - `compact` replaces the active conversation with a synthetic summary
+ *     message followed by the kept recent messages.
+ *   - `todo` and other metadata on normal messages stay attached.
+ */
+export function activeMessagesFrom(raw: readonly SessionMessage[]): SessionMessage[] {
+  let active: SessionMessage[] = []
+  for (const message of raw) {
+    const meta = message.meta
+    if (message.role === 'system' && meta?.kind === 'rewind') {
+      const keep = typeof meta.keep === 'number' && Number.isFinite(meta.keep) ? meta.keep : 0
+      active = active.slice(0, Math.max(0, keep))
+      continue
+    }
+    if (message.role === 'system' && meta?.kind === 'compact') {
+      const summary = typeof meta.summary === 'string' ? meta.summary : ''
+      const recentRaw = Array.isArray(meta.recent) ? meta.recent : []
+      const recent = recentRaw.filter(isSessionMessage).map((m) => ({ ...m }))
+      active = []
+      if (summary.trim() !== '') {
+        active.push({
+          role: 'system',
+          content: summary,
+          ts: message.ts,
+          meta: { kind: 'compaction-summary' },
+        })
+      }
+      active.push(...recent)
+      continue
+    }
+    if (message.role === 'system') continue
+    active.push(message)
+  }
+  return active
 }
 
 export class Session {
@@ -105,28 +175,32 @@ export class Session {
     if (!existsSync(path)) {
       throw new Error(`Idrix: no session with id "${id}".`)
     }
-    const messages = readSessionMessages(id)
-    const first = messages.find((m) => m.role === 'user')
+    const raw = readSessionMessages(id)
+    const active = activeMessagesFrom(raw)
+    const first = raw.find((m) => m.role === 'user') ?? active.find((m) => m.role === 'user')
     const meta: SessionMeta = {
       id,
       root: '',
-      createdAt: messages[0]?.ts ?? new Date().toISOString(),
-      updatedAt: messages[messages.length - 1]?.ts ?? new Date().toISOString(),
+      createdAt: raw[0]?.ts ?? new Date().toISOString(),
+      updatedAt: raw[raw.length - 1]?.ts ?? new Date().toISOString(),
       title: first?.content.slice(0, 80) ?? '(empty session)',
     }
-    const session = new Session(meta, meta.title, meta.updatedAt, messages.length)
-    return session
+    return new Session(meta, meta.title, meta.updatedAt, raw.length)
   }
 
-  /** Append a message. The content is redacted before it touches the disk. */
+  /** Append a message. Content and metadata are redacted before disk. */
   append(message: Omit<SessionMessage, 'ts'> & { ts?: string }): void {
     const ts = message.ts ?? new Date().toISOString()
+    const safeMeta =
+      message.meta !== undefined
+        ? (redactValue(message.meta) as Record<string, unknown>)
+        : undefined
     const safe: SessionMessage = {
       role: message.role,
       content: redactSecrets(message.content),
       ts,
       ...(message.tool !== undefined ? { tool: message.tool } : {}),
-      ...(message.meta !== undefined ? { meta: message.meta } : {}),
+      ...(safeMeta !== undefined ? { meta: safeMeta } : {}),
     }
     const line = JSON.stringify(safe)
     const dir = sessionsDir()
@@ -134,14 +208,65 @@ export class Session {
     appendFileSync(sessionPath(this.id), `${line}\n`, 'utf8')
     this.updatedAt = ts
     this.messageCount++
-    if (safe.role === 'user' && this.title === '') {
+    if (safe.role === 'user' && (this.title === '' || this.title === '(empty session)')) {
       this.title = safe.content.slice(0, 80)
     }
   }
 
-  /** Read every message in this session. */
-  messages(): SessionMessage[] {
+  /** Every record in the JSONL file, including control records. */
+  rawMessages(): SessionMessage[] {
     return readSessionMessages(this.id)
+  }
+
+  /** Active conversation messages (control records applied). */
+  messages(): SessionMessage[] {
+    return activeMessagesFrom(readSessionMessages(this.id))
+  }
+
+  /**
+   * SESS-1 — drop the last user turn (the last user message and everything
+   * after it). Returns the number of active messages removed.
+   */
+  rewindConversation(): RewindResult {
+    const active = this.messages()
+    let lastUser = -1
+    for (let i = active.length - 1; i >= 0; i--) {
+      if (active[i]!.role === 'user') {
+        lastUser = i
+        break
+      }
+    }
+    if (lastUser === -1) return { removed: 0, kept: active.length }
+    const keep = lastUser
+    this.append({
+      role: 'system',
+      content: '[conversation rewound]',
+      meta: { kind: 'rewind', keep },
+    })
+    return { removed: active.length - keep, kept: keep }
+  }
+
+  /** SESS-2 — summarize older turns and keep the most recent ones. */
+  compact(focus?: string, keepRecent = 4): SessionCompactResult {
+    const active = this.messages()
+    const result = compactActiveMessages(active, {
+      ...(focus !== undefined && focus.trim() !== '' ? { focus } : {}),
+      keepRecent,
+    })
+    if (result.removedCount === 0) {
+      return { ...result, ...(focus !== undefined ? { focus } : {}) }
+    }
+    this.append({
+      role: 'system',
+      content: `[conversation compacted: ${result.removedCount} earlier messages summarized]`,
+      meta: {
+        kind: 'compact',
+        summary: result.summary,
+        ...(focus !== undefined && focus.trim() !== '' ? { focus } : {}),
+        recent: result.recent,
+      },
+    })
+    return { ...result, ...(focus !== undefined ? { focus } : {}) }
   }
 
   get meta(): SessionMeta {
@@ -155,7 +280,7 @@ export class Session {
   }
 }
 
-/** Read the messages of a session from its JSONL file. */
+/** Read every message record of a session from its JSONL file. */
 export function readSessionMessages(id: string): SessionMessage[] {
   const path = sessionPath(id)
   if (!existsSync(path)) return []
@@ -165,12 +290,33 @@ export function readSessionMessages(id: string): SessionMessage[] {
     const trimmed = line.trim()
     if (trimmed === '') continue
     try {
-      out.push(JSON.parse(trimmed) as SessionMessage)
+      const parsed: unknown = JSON.parse(trimmed)
+      if (isSessionMessage(parsed)) out.push(parsed)
     } catch {
       // A partially-written last line after a crash — skip it.
     }
   }
   return out
+}
+
+export interface LoadedSessionState {
+  session: Session
+  active: SessionMessage[]
+  todos: TodoItem[]
+}
+
+/**
+ * Load everything needed to resume a session: the session handle, its active
+ * conversation (rewinds/compactions applied) and its restored todo list.
+ */
+export function loadSessionState(id: string): LoadedSessionState {
+  const session = Session.load(id)
+  const raw = session.rawMessages()
+  return {
+    session,
+    active: activeMessagesFrom(raw),
+    todos: loadTodoState(raw),
+  }
 }
 
 /** List all sessions, newest first. */
@@ -181,12 +327,13 @@ export function listSessions(): SessionSummary[] {
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.jsonl')) continue
     const id = name.replace(/\.jsonl$/, '')
-    const messages = readSessionMessages(id)
+    const raw = readSessionMessages(id)
+    const messages = activeMessagesFrom(raw)
     const first = messages.find((m) => m.role === 'user')
     out.push({
       id,
       title: first?.content.slice(0, 80) ?? '(empty session)',
-      updatedAt: messages[messages.length - 1]?.ts ?? '',
+      updatedAt: raw[raw.length - 1]?.ts ?? '',
       root: '',
       messageCount: messages.length,
     })

@@ -116,6 +116,46 @@ export function toRelative(root: string, abs: string): string {
 }
 
 /**
+ * PERM-2 — protected write paths.
+ *
+ * These paths can never be silently modified (even with auto-accept-edits or a
+ * matching allow rule); the gate escalates them to an explicit prompt. In
+ * non-interactive runs that means they are refused.
+ *
+ *   - `.git/**`            repository internals
+ *   - `.idrix/**`          Idrix settings/history/credentials (prevents the
+ *                          agent from widening its own permissions)
+ *   - `.env`, `.env.*`     environment secret files (except example templates)
+ */
+export function protectedPathReason(relativePath: string): string | undefined {
+  const rel = relativePath
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/+$/, '')
+  if (rel === '.git' || rel.startsWith('.git/')) return 'the .git directory'
+  if (rel === '.idrix' || rel.startsWith('.idrix/')) return 'Idrix configuration/history'
+  const base = rel.split('/').pop() ?? rel
+  if (
+    (base === '.env' || base.startsWith('.env.')) &&
+    !/^\.env\.(example|sample|template)$/i.test(base)
+  ) {
+    return 'an environment secrets file'
+  }
+  return undefined
+}
+
+/** True when `target` (relative or absolute) resolves to a protected write path. */
+export function isProtectedWritePath(root: string, target: string): boolean {
+  let abs: string
+  try {
+    abs = resolveInRoot(root, target)
+  } catch {
+    return false
+  }
+  return protectedPathReason(toRelative(root, abs)) !== undefined
+}
+
+/**
  * Resolve and additionally enforce the ignore rules.
  * `allowIgnored` is used when the user explicitly asks for a path (e.g. .gitignore itself).
  */

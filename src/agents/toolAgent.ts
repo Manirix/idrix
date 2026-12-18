@@ -1,5 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs'
 import type { LanguageModel, ModelMessage } from 'ai'
 
+import { evaluateGate, type PlannedChange } from './humanInLoop.js'
 import {
   runAgent,
   type AgentEvents,
@@ -8,13 +10,15 @@ import {
   type ToolExecutionOutcome,
 } from '../core/agent.js'
 import { toolsForMode, type Mode } from '../core/modes.js'
+import { resolveInRoot } from '../core/paths.js'
 import {
-  checkPermission,
+  type GateLevel,
   type PermissionConfig,
   type PermissionRequest,
 } from '../core/permissions.js'
 import { redactSecrets } from '../core/redact.js'
 import type { Session } from '../core/session.js'
+import { normalizeTodoItems, type TodoItem } from '../core/todo.js'
 import { findTool, toSdkToolSet, toolNames, toolResultToText } from '../tools/index.js'
 import type { ToolResult } from '../tools/types.js'
 
@@ -35,6 +39,9 @@ export type ToolPermissionChoice = 'yes' | 'yes-always' | 'no'
 
 export interface PermissionPromptRequest extends PermissionRequest {
   allowPersist: boolean
+  /** Unified diff preview for a large edit (HIST-3). */
+  preview?: string
+  largeEdit?: boolean
 }
 
 export interface ToolAgentOptions {
@@ -46,6 +53,8 @@ export interface ToolAgentOptions {
   maxSteps: number
   signal?: AbortSignal
   permissionConfig: PermissionConfig
+  /** AGENT-4 gate strictness. Defaults to `normal`. */
+  gates?: GateLevel
   /** Optional further restriction on tool names (never widens the mode's set). */
   allowedTools?: readonly string[]
   /**
@@ -56,9 +65,11 @@ export interface ToolAgentOptions {
     request: PermissionPromptRequest,
   ) => Promise<ToolPermissionChoice> | ToolPermissionChoice
   /** Called when the user picks "yes, don't ask again". */
-  onPersistAllow?: (tool: string, target?: string) => void
+  onPersistAllow?: (tool: string, target?: string, rule?: string) => void
   /** Session log; tool results are appended (redacted) when provided. */
   session?: Session
+  /** Called when the todo tool updates the task list. */
+  onTodoUpdate?: (items: TodoItem[]) => void
   /** Snapshot a file before it is mutated (feeds /undo). */
   checkpoint?: (filePath: string) => void
   events?: AgentEvents
@@ -93,10 +104,12 @@ export async function runToolAgent(options: ToolAgentOptions): Promise<ToolAgent
     maxSteps,
     signal,
     permissionConfig,
+    gates,
     allowedTools,
     askPermission,
     onPersistAllow,
     session,
+    onTodoUpdate,
     checkpoint,
     events,
     onToolStart,
@@ -145,17 +158,24 @@ export async function runToolAgent(options: ToolAgentOptions): Promise<ToolAgent
 
     const input = (call.input ?? {}) as Record<string, unknown>
     const target = def.target ? def.target(input as never) : undefined
+    const change = plannedChangeFor(call.toolName, input, root)
 
-    const decision = checkPermission(
-      { tool: call.toolName, target, description: def.description },
+    const gate = evaluateGate(
+      {
+        tool: call.toolName,
+        target,
+        description: def.description,
+        ...(change ? { change } : {}),
+      },
       permissionConfig,
+      { root, ...(gates ? { gates } : {}), interactive: Boolean(askPermission) },
     )
 
-    if (decision === 'deny') {
-      return decline(call, "Blocked by the project's deny rules.", target)
+    if (gate.decision === 'deny') {
+      return decline(call, gate.reason ?? "Blocked by the project's deny rules.", target)
     }
 
-    if (decision === 'ask') {
+    if (gate.decision === 'ask') {
       if (!askPermission) {
         // PERM-7: non-interactive runs never hang waiting for a prompt.
         const suffix = target ? ` (${target})` : ''
@@ -169,13 +189,15 @@ export async function runToolAgent(options: ToolAgentOptions): Promise<ToolAgent
         tool: call.toolName,
         target,
         description: def.description,
-        allowPersist: true,
+        allowPersist: gate.allowPersist,
+        ...(gate.preview ? { preview: gate.preview } : {}),
+        largeEdit: gate.largeEdit,
       })
       if (choice === 'no') {
         return decline(call, 'The user declined this action.', target)
       }
-      if (choice === 'yes-always') {
-        onPersistAllow?.(call.toolName, target)
+      if (choice === 'yes-always' && gate.allowPersist && gate.persistRule) {
+        onPersistAllow?.(call.toolName, target, gate.persistRule)
       }
     }
 
@@ -200,10 +222,21 @@ export async function runToolAgent(options: ToolAgentOptions): Promise<ToolAgent
         denied: false,
       }
       outcomes.push(outcome)
+
+      let meta: Record<string, unknown> | undefined
+      if (call.toolName === 'todo' && safe.type === 'json') {
+        const value = safe.value as { items?: unknown } | null
+        const items = normalizeTodoItems(value?.items)
+        if (items) {
+          meta = { kind: 'todo', items }
+          onTodoUpdate?.(items)
+        }
+      }
       session?.append({
         role: 'tool',
         content: toolResultToText(safe),
         tool: call.toolName,
+        ...(meta ? { meta } : {}),
       })
       onToolEnd?.({ outcome, target })
       return outcome
@@ -240,6 +273,54 @@ export async function runToolAgent(options: ToolAgentOptions): Promise<ToolAgent
 
   const deniedCount = outcomes.filter((o) => o.denied).length
   return { ...result, outcomes, deniedCount, hadDenial: deniedCount > 0 }
+}
+
+/**
+ * Work out what the file would look like after a write/edit, without changing
+ * anything, so the gate can show a diff for large edits (HIST-3).
+ */
+function plannedChangeFor(
+  toolName: string,
+  input: Record<string, unknown>,
+  root: string,
+): PlannedChange | undefined {
+  if (toolName !== 'write_file' && toolName !== 'edit_file') return undefined
+  const pathValue = input.path
+  if (typeof pathValue !== 'string') return undefined
+  let abs: string
+  try {
+    abs = resolveInRoot(root, pathValue)
+  } catch {
+    return undefined
+  }
+  const existed = existsSync(abs)
+  let before: string | undefined
+  try {
+    before = existed ? readFileSync(abs, 'utf8') : undefined
+  } catch {
+    return undefined
+  }
+
+  if (toolName === 'write_file') {
+    const content = typeof input.content === 'string' ? input.content : ''
+    const append = input.append === true
+    const after = append && existed ? (before ?? '') + content : content
+    return { filePath: abs, before, after }
+  }
+
+  if (before === undefined) return undefined
+  const oldString = input.oldString
+  const newString = input.newString
+  if (typeof oldString !== 'string' || typeof newString !== 'string' || oldString === '') {
+    return undefined
+  }
+  const idx = before.indexOf(oldString)
+  if (idx === -1) return undefined
+  const after =
+    input.replaceAll === true
+      ? before.split(oldString).join(newString)
+      : before.slice(0, idx) + newString + before.slice(idx + oldString.length)
+  return { filePath: abs, before, after }
 }
 
 function redactToolResult(result: ToolResult): ToolResult {

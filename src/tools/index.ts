@@ -4,6 +4,7 @@ import { tool } from 'ai'
 import { ToolError, type ToolContext, type ToolDefinition, type ToolResult } from './types.js'
 import { editFileTool, globTool, grepTool, listDirTool, readFileTool, writeFileTool } from './fs.js'
 import { bashTool } from './bash.js'
+import { todoTool } from './todo.js'
 
 export { ToolError }
 export type { ToolContext, ToolDefinition, ToolResult }
@@ -22,6 +23,7 @@ export const BUILTIN_TOOLS: ToolDefinition<never>[] = [
   globTool,
   grepTool,
   bashTool,
+  todoTool,
 ] as unknown as ToolDefinition<never>[]
 
 export function allToolDefinitions(): ToolDefinition<never>[] {

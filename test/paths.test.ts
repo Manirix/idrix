@@ -7,7 +7,9 @@ import {
   IgnoreRules,
   PathIgnoredError,
   PathOutsideRootError,
+  isProtectedWritePath,
   loadIgnoreRules,
+  protectedPathReason,
   resolveInRoot,
   resolveReadable,
 } from '../src/core/paths.js'
@@ -66,6 +68,30 @@ describe('resolveInRoot', () => {
 
   it('allows the root itself', () => {
     expect(resolveInRoot(root, '.')).toBe(root)
+  })
+})
+
+describe('protected paths (PERM-2)', () => {
+  it('protects .git, .idrix and secret .env files', () => {
+    expect(protectedPathReason('.git/config')).toBeDefined()
+    expect(protectedPathReason('.idrix/settings.json')).toBeDefined()
+    expect(protectedPathReason('.env')).toBeDefined()
+    expect(protectedPathReason('config/.env.production')).toBeDefined()
+  })
+
+  it('allows normal files and .env example templates', () => {
+    expect(protectedPathReason('src/app.ts')).toBeUndefined()
+    expect(protectedPathReason('.env.example')).toBeUndefined()
+    expect(protectedPathReason('.env.sample')).toBeUndefined()
+    expect(protectedPathReason('.github/workflows/ci.yml')).toBeUndefined()
+  })
+
+  it('resolves targets before checking so .. cannot bypass protection', () => {
+    const root = mkdtempSync(join(tmpdir(), 'idrix-paths-'))
+    expect(isProtectedWritePath(root, '.idrix/settings.json')).toBe(true)
+    expect(isProtectedWritePath(root, 'src/../.idrix/settings.json')).toBe(true)
+    expect(isProtectedWritePath(root, 'src/app.ts')).toBe(false)
+    rmSync(root, { recursive: true, force: true })
   })
 })
 

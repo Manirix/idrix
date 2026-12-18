@@ -2,7 +2,7 @@ import type { LanguageModel } from 'ai'
 
 import { runToolAgent, type ToolAgentResult } from '../agents/toolAgent.js'
 import { FileCheckpointStore } from './checkpoints.js'
-import { loadConfig, type IdrixConfig } from './config.js'
+import { effectivePermissionMode, loadConfig, type IdrixConfig } from './config.js'
 import { buildSystemPrompt } from './context.js'
 import { prepareUserMessage, toUserMessageContent } from './input.js'
 import type { Mode } from './modes.js'
@@ -43,14 +43,16 @@ export interface HeadlessResult {
 }
 
 export async function runHeadless(options: HeadlessOptions): Promise<HeadlessResult> {
-  const mode = options.mode ?? 'build'
-
   let config: IdrixConfig
   try {
     config = options.config ?? loadConfig(options.root)
   } catch (err) {
     return { exitCode: 1, text: '', error: redactSecrets(errorMessage(err)) }
   }
+
+  const mode: Mode =
+    options.mode ?? (config.permissions.mode === 'plan' ? 'plan' : 'build')
+  const permissionMode = effectivePermissionMode(config.permissions.mode, mode)
 
   let model: LanguageModel
   try {
@@ -84,7 +86,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
       ],
       maxSteps: config.limits.maxStepsPerTurn,
       signal: options.signal,
-      permissionConfig: { rules: config.permissions },
+      permissionConfig: { rules: config.permissions, mode: permissionMode },
+      gates: config.gates,
       // No askPermission: PERM-7 — headless 'ask' decisions are denied at once.
       session,
       checkpoint: checkpoints

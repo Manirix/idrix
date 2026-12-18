@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
+import type { ModelMessage } from 'ai'
 
 import { palette } from './ui/theme.js'
 import { Launch } from './ui/Launch.js'
@@ -7,13 +8,34 @@ import { Chat, type ChatRow } from './ui/Chat.js'
 import { PromptBox } from './ui/PromptBox.js'
 import { StatusBar } from './ui/StatusBar.js'
 import { Permission, type PermissionChoice, type PermissionRequestView } from './ui/Permission.js'
+import { PlanApproval } from './ui/PlanApproval.js'
+import { TodoList } from './ui/TodoList.js'
 
 import { runToolAgent } from './agents/toolAgent.js'
-import { loadConfig, type IdrixConfig } from './core/config.js'
+import {
+  applyPlanApproval,
+  planApprovalOptions,
+  type PlanApprovalChoice,
+} from './agents/humanInLoop.js'
+import { effectivePermissionMode, loadConfig, type IdrixConfig } from './core/config.js'
 import { type Mode } from './core/modes.js'
 import { buildSystemPrompt } from './core/context.js'
-import { Session, listSessions } from './core/session.js'
-import { FileCheckpointStore } from './core/checkpoints.js'
+import { toModelMessages } from './core/conversation.js'
+import { initProjectMemory } from './core/init.js'
+import { Session, listSessions, loadSessionState, type SessionMessage } from './core/session.js'
+import {
+  FileCheckpointStore,
+  describeCheckpoint,
+  listProjectCheckpoints,
+  undoLatestCheckpoint,
+} from './core/checkpoints.js'
+import { addProjectPermissionRule } from './core/settings.js'
+import {
+  persistRuleFor,
+  type PermissionConfig,
+  type PermissionMode,
+} from './core/permissions.js'
+import { formatTodoList, type TodoItem } from './core/todo.js'
 import { resolveRole } from './providers/registry.js'
 import { redactSecrets } from './core/redact.js'
 import {
@@ -26,6 +48,8 @@ import {
 export interface AppProps {
   root: string
   version: string
+  /** Session id (or `last`) to restore when the TUI starts (`idrix resume`). */
+  initialSession?: string
 }
 
 /** Pending permission request, resolved by the Permission component. */
@@ -34,39 +58,141 @@ interface PendingPermission {
   resolve: (choice: PermissionChoice, reason?: string) => void
 }
 
+/** A completed plan waiting for approval (PERM-4). */
+interface PendingPlan {
+  text: string
+}
+
+/** Pre-filled prompt draft (used by "Edit the plan"). */
+interface PromptDraft {
+  text: string
+  nonce: number
+}
+
+function errorText(err: unknown): string {
+  return redactSecrets(err instanceof Error ? err.message : String(err))
+}
+
+function todoExtra(items: readonly TodoItem[]): string | undefined {
+  const list = formatTodoList(items)
+  return list === '' ? undefined : `Current task list:\n${list}`
+}
+
+function rowsFromSession(active: readonly SessionMessage[], nextId: () => string): ChatRow[] {
+  const rows: ChatRow[] = []
+  for (const message of active) {
+    if (message.role === 'user') {
+      rows.push({ kind: 'user', id: nextId(), text: message.content })
+    } else if (message.role === 'assistant') {
+      rows.push({ kind: 'assistant', id: nextId(), text: message.content })
+    } else if (message.role === 'system' && message.meta?.kind === 'compaction-summary') {
+      rows.push({ kind: 'notice', id: nextId(), text: message.content })
+    }
+  }
+  return rows
+}
+
 export function App(props: AppProps): React.JSX.Element {
   const { exit } = useApp()
 
   const [config, setConfig] = useState<IdrixConfig | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('build')
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>('default')
   const [rows, setRows] = useState<ChatRow[]>([])
+  const [todos, setTodos] = useState<TodoItem[]>([])
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingPermission | null>(null)
+  const [pendingPlan, setPendingPlan] = useState<PendingPlan | null>(null)
+  const [draft, setDraft] = useState<PromptDraft | null>(null)
   const [sessions] = useState(() => listSessions())
 
   const abortRef = useRef<AbortController | null>(null)
   const sessionRef = useRef<Session | null>(null)
   const checkpointsRef = useRef<FileCheckpointStore | null>(null)
+  const historyRef = useRef<ModelMessage[]>([])
+  const todosRef = useRef<TodoItem[]>([])
   const rowIdRef = useRef(0)
+  const draftNonceRef = useRef(0)
+  const initialSessionLoadedRef = useRef(false)
 
-  const nextId = (): string => {
+  const nextId = useCallback((): string => {
     rowIdRef.current += 1
     return `r${rowIdRef.current}`
-  }
+  }, [])
 
   useEffect(() => {
     try {
-      setConfig(loadConfig(props.root))
+      const loaded = loadConfig(props.root)
+      setConfig(loaded)
+      if (loaded.permissions.mode === 'plan') {
+        setMode('plan')
+        setPermissionMode('default')
+      } else {
+        setPermissionMode(loaded.permissions.mode)
+      }
     } catch (err) {
-      setConfigError(err instanceof Error ? err.message : String(err))
+      setConfigError(errorText(err))
     }
   }, [props.root])
+
+  /** Load a saved session and make it the active conversation (HIST-1). */
+  const restoreSession = useCallback(
+    (id: string, announce = true): boolean => {
+      let loaded: ReturnType<typeof loadSessionState>
+      try {
+        loaded = loadSessionState(id)
+      } catch (err) {
+        setRows((prev) => [...prev, { kind: 'error', id: nextId(), text: errorText(err) }])
+        return false
+      }
+
+      const loadedSession = loaded.session
+      const active = loaded.active
+      const items = loaded.todos
+      sessionRef.current = loadedSession
+      checkpointsRef.current = new FileCheckpointStore(props.root, loadedSession.id)
+      todosRef.current = items
+      setTodos(items)
+      historyRef.current = toModelMessages(active)
+      setRows(rowsFromSession(active, nextId))
+      setPendingPlan(null)
+
+      if (announce) {
+        const tasks =
+          items.length > 0 ? ` (${items.length} task${items.length === 1 ? '' : 's'} restored)` : ''
+        setRows((prev) => [
+          ...prev,
+          { kind: 'notice', id: nextId(), text: `Resumed session ${loadedSession.id}${tasks}.` },
+        ])
+      }
+      return true
+    },
+    [nextId, props.root],
+  )
+
+  // `idrix resume ...` starts the TUI directly in a saved session.
+  useEffect(() => {
+    if (initialSessionLoadedRef.current) return
+    initialSessionLoadedRef.current = true
+    const requested = props.initialSession
+    if (!requested) return
+    const target = requested === 'last' ? listSessions()[0]?.id : requested
+    if (!target) {
+      setRows((prev) => [
+        ...prev,
+        { kind: 'error', id: nextId(), text: 'No saved sessions to resume.' },
+      ])
+      return
+    }
+    restoreSession(target, false)
+  }, [nextId, props.initialSession, restoreSession])
 
   // shift+tab toggles the mode (MODE-2).
   useInput((input, key) => {
     void input
-    if (key.tab && key.shift) {
+    if (key.tab && key.shift && !busy && !pending) {
+      setPendingPlan(null)
       setMode((m) => (m === 'plan' ? 'build' : 'plan'))
     }
     if (key.escape && busy) {
@@ -139,26 +265,80 @@ export function App(props: AppProps): React.JSX.Element {
         { kind: 'assistant', id: assistantRowId, text: '', streaming: true },
       ])
 
+      const turnMode = mode
+      const permissionConfig: PermissionConfig = {
+        rules: {
+          allow: [...config.permissions.allow],
+          ask: [...config.permissions.ask],
+          deny: [...config.permissions.deny],
+        },
+        mode: effectivePermissionMode(permissionMode, turnMode),
+      }
+      const previousHistory = historyRef.current
+      const todoLines = todoExtra(todosRef.current)
+      const system = buildSystemPrompt({
+        root: props.root,
+        mode: turnMode,
+        ...(todoLines !== undefined ? { extra: todoLines } : {}),
+      })
+      const messages: ModelMessage[] = [
+        { role: 'system', content: system },
+        ...previousHistory,
+        { role: 'user', content: toUserMessageContent(prepared) },
+      ]
+
       setBusy(true)
       try {
         const role = resolveRole(config, 'code')
-        const system = buildSystemPrompt({ root: props.root, mode })
-        const messages: import('ai').ModelMessage[] = [
-          { role: 'system', content: system },
-          { role: 'user', content: toUserMessageContent(prepared) },
-        ]
-
         const result = await runToolAgent({
           model: role.model,
           root: props.root,
-          mode,
+          mode: turnMode,
           messages,
           maxSteps: config.limits.maxStepsPerTurn,
           signal: controller.signal,
-          permissionConfig: { rules: config.permissions },
+          permissionConfig,
+          gates: config.gates,
           session,
+          onTodoUpdate: (items) => {
+            todosRef.current = items
+            setTodos(items)
+          },
           checkpoint: (filePath) => {
             checkpoints.snapshot(filePath)
+          },
+          onPersistAllow: (tool, target, rule) => {
+            const persistRule = rule ?? persistRuleFor(tool, target)
+            if (!persistRule) return
+            try {
+              addProjectPermissionRule(props.root, 'allow', persistRule)
+              if (!permissionConfig.rules.allow.includes(persistRule)) {
+                permissionConfig.rules.allow.push(persistRule)
+              }
+              setConfig((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      permissions: {
+                        ...prev.permissions,
+                        allow: prev.permissions.allow.includes(persistRule)
+                          ? prev.permissions.allow
+                          : [...prev.permissions.allow, persistRule],
+                      },
+                    }
+                  : prev,
+              )
+              setRows((prev) => [
+                ...prev,
+                {
+                  kind: 'notice',
+                  id: nextId(),
+                  text: `Saved permission rule ${persistRule} in .idrix/settings.json.`,
+                },
+              ])
+            } catch (err) {
+              setRows((prev) => [...prev, { kind: 'error', id: nextId(), text: errorText(err) }])
+            }
           },
           askPermission: (request) =>
             requestPermission({
@@ -166,6 +346,8 @@ export function App(props: AppProps): React.JSX.Element {
               target: request.target,
               description: request.description,
               allowPersist: request.allowPersist,
+              ...(request.preview !== undefined ? { preview: request.preview } : {}),
+              ...(request.largeEdit !== undefined ? { largeEdit: request.largeEdit } : {}),
             }),
           events: {
             onTextDelta: (delta) => {
@@ -252,7 +434,10 @@ export function App(props: AppProps): React.JSX.Element {
 
         if (result.text) {
           session.append({ role: 'assistant', content: result.text })
+          messages.push({ role: 'assistant', content: result.text })
         }
+        historyRef.current = messages.slice(1)
+
         if (result.aborted) {
           setRows((prev) => [
             ...prev,
@@ -273,14 +458,19 @@ export function App(props: AppProps): React.JSX.Element {
             },
           ])
         }
+
+        // PERM-4: a plan produced in PLAN mode waits for approval.
+        if (turnMode === 'plan' && !result.aborted && result.text.trim() !== '') {
+          setPendingPlan({ text: result.text })
+        }
       } catch (err) {
-        const message = redactSecrets(err instanceof Error ? err.message : String(err))
+        historyRef.current = previousHistory
         setRows((prev) => [
           ...prev,
           {
             kind: 'error',
             id: nextId(),
-            text: message,
+            text: errorText(err),
           },
         ])
       } finally {
@@ -288,12 +478,54 @@ export function App(props: AppProps): React.JSX.Element {
         abortRef.current = null
       }
     },
-    [config, mode, props.root, requestPermission],
+    [config, mode, nextId, permissionMode, props.root, requestPermission],
+  )
+
+  /** Apply a PERM-4 plan approval choice. */
+  const handlePlanChoice = useCallback(
+    (choice: PlanApprovalChoice) => {
+      const planText = pendingPlan?.text ?? ''
+      setPendingPlan(null)
+
+      if (choice === 'edit-plan') {
+        draftNonceRef.current += 1
+        setDraft({ text: planText, nonce: draftNonceRef.current })
+        setRows((prev) => [
+          ...prev,
+          { kind: 'notice', id: nextId(), text: 'Edit the plan below and submit when ready.' },
+        ])
+        return
+      }
+      if (choice === 'keep-planning') {
+        setRows((prev) => [
+          ...prev,
+          { kind: 'notice', id: nextId(), text: 'Staying in PLAN mode.' },
+        ])
+        return
+      }
+
+      const next = applyPlanApproval(choice, { mode, permissionMode })
+      setMode(next.mode)
+      setPermissionMode(next.permissionMode)
+      setRows((prev) => [
+        ...prev,
+        {
+          kind: 'notice',
+          id: nextId(),
+          text:
+            choice === 'auto-accept-edits'
+              ? 'Switched to BUILD mode with auto-accept edits.'
+              : 'Switched to BUILD mode.',
+        },
+      ])
+    },
+    [mode, nextId, pendingPlan, permissionMode],
   )
 
   /** Handle a submitted prompt: slash commands locally, otherwise run a turn. */
   const handleSubmit = useCallback(
     (raw: string) => {
+      setDraft(null)
       const command = parseSlashCommand(raw)
       if (!command) {
         void runTurn(raw)
@@ -322,9 +554,130 @@ export function App(props: AppProps): React.JSX.Element {
           const next = command.args.toLowerCase()
           if (next === 'plan' || next === 'build') {
             setMode(next)
+            setPendingPlan(null)
             notice(`Mode: ${next.toUpperCase()}`)
           } else {
             notice('Usage: /mode plan|build')
+          }
+          break
+        }
+        case 'resume': {
+          const targetArg = command.args.trim()
+          if (targetArg === '') {
+            const list = listSessions()
+            if (list.length === 0) {
+              notice('No saved sessions.')
+            } else {
+              const lines = [
+                'Saved sessions (newest first):',
+                ...list
+                  .slice(0, 10)
+                  .map((s) => `${s.id} — ${s.title} (${s.updatedAt})`),
+                ...(list.length > 10 ? [`… ${list.length - 10} more`] : []),
+                'Use /resume <id> or /resume last.',
+              ]
+              notice(lines.join('\n'))
+            }
+          } else {
+            const target = targetArg === 'last' ? listSessions()[0]?.id : targetArg
+            if (!target) notice('No saved sessions.')
+            else restoreSession(target)
+          }
+          break
+        }
+        case 'undo': {
+          const checkpoint = undoLatestCheckpoint(props.root)
+          notice(
+            checkpoint
+              ? `Restored ${describeCheckpoint(props.root, checkpoint)}.`
+              : 'Nothing to undo.',
+          )
+          break
+        }
+        case 'history': {
+          const list = listProjectCheckpoints(props.root)
+          if (list.length === 0) {
+            notice('No file checkpoints for this project.')
+          } else {
+            const lines = [
+              'File checkpoints (newest first):',
+              ...list
+                .slice(0, 20)
+                .map(
+                  (cp) =>
+                    `${new Date(cp.timestamp).toISOString()} · ${cp.sessionId} · ${describeCheckpoint(props.root, cp)}`,
+                ),
+              ...(list.length > 20 ? [`… ${list.length - 20} more`] : []),
+            ]
+            notice(lines.join('\n'))
+          }
+          break
+        }
+        case 'rewind': {
+          const target = command.args.toLowerCase() || 'both'
+          if (target !== 'code' && target !== 'conversation' && target !== 'both') {
+            notice('Usage: /rewind code|conversation|both')
+            break
+          }
+          const parts: string[] = []
+          if (target === 'code' || target === 'both') {
+            const checkpoint = undoLatestCheckpoint(props.root)
+            parts.push(
+              checkpoint
+                ? `code: restored ${describeCheckpoint(props.root, checkpoint)}`
+                : 'code: nothing to undo',
+            )
+          }
+          if (target === 'conversation' || target === 'both') {
+            const session = sessionRef.current
+            if (!session) {
+              parts.push('conversation: nothing to rewind')
+            } else {
+              const rewound = session.rewindConversation()
+              if (rewound.removed === 0) {
+                parts.push('conversation: nothing to rewind')
+              } else {
+                const active = session.messages()
+                historyRef.current = toModelMessages(active)
+                setRows(rowsFromSession(active, nextId))
+                setPendingPlan(null)
+                parts.push(
+                  `conversation: removed ${rewound.removed} message${rewound.removed === 1 ? '' : 's'}`,
+                )
+              }
+            }
+          }
+          notice(`Rewound — ${parts.join('; ')}`)
+          break
+        }
+        case 'compact': {
+          const session = sessionRef.current
+          if (!session) {
+            notice('Nothing to compact.')
+            break
+          }
+          const focus = command.args.trim()
+          const compacted = session.compact(focus === '' ? undefined : focus)
+          if (compacted.removedCount === 0) {
+            notice('Nothing to compact yet (fewer than 5 active messages).')
+            break
+          }
+          historyRef.current = toModelMessages(session.messages())
+          notice(
+            `Compacted ${compacted.removedCount} earlier message${compacted.removedCount === 1 ? '' : 's'} into a summary; kept ${compacted.keptCount} recent.\n${compacted.summary}`,
+          )
+          break
+        }
+        case 'init': {
+          try {
+            const result = initProjectMemory(props.root)
+            notice(
+              result.created
+                ? `Created IDRIX.md at ${result.path}.`
+                : `IDRIX.md already exists at ${result.path}; not overwritten.`,
+            )
+          } catch (err) {
+            setRows((prev) => [...prev, { kind: 'error', id: nextId(), text: errorText(err) }])
           }
           break
         }
@@ -333,7 +686,7 @@ export function App(props: AppProps): React.JSX.Element {
           break
       }
     },
-    [exit, runTurn],
+    [exit, nextId, props.root, restoreSession, runTurn],
   )
 
   if (configError) {
@@ -348,13 +701,17 @@ export function App(props: AppProps): React.JSX.Element {
     return <Text color={palette.dim}>Loading…</Text>
   }
 
+  const effectiveMode = effectivePermissionMode(permissionMode, mode)
+
   return (
     <Box flexDirection="column">
-      {rows.length === 0 ? (
+      {rows.length === 0 && todos.length === 0 ? (
         <Launch version={props.version} sessions={sessions} projectName={projectName} />
       ) : (
         <Chat rows={rows} />
       )}
+
+      {todos.length > 0 ? <TodoList items={todos} /> : null}
 
       <Box marginTop={1}>
         {pending ? (
@@ -362,12 +719,21 @@ export function App(props: AppProps): React.JSX.Element {
             request={pending.request}
             onDecision={(choice, reason) => pending.resolve(choice, reason)}
           />
+        ) : pendingPlan ? (
+          <PlanApproval options={planApprovalOptions(config.gates)} onChoice={handlePlanChoice} />
         ) : (
-          <PromptBox mode={mode} busy={busy} root={props.root} onSubmit={handleSubmit} />
+          <PromptBox
+            key={draft ? `draft-${draft.nonce}` : 'prompt'}
+            mode={mode}
+            busy={busy}
+            root={props.root}
+            {...(draft !== null ? { initialValue: draft.text } : {})}
+            onSubmit={handleSubmit}
+          />
         )}
       </Box>
 
-      <StatusBar mode={mode} />
+      <StatusBar mode={mode} permissionMode={effectiveMode} gates={config.gates} />
     </Box>
   )
 }

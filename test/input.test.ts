@@ -19,13 +19,30 @@ describe('slash commands (UX-2)', () => {
   it('parses /help and /mode plan', () => {
     expect(parseSlashCommand('/help')).toEqual({ name: 'help', args: '' })
     expect(parseSlashCommand('  /mode   plan ')).toEqual({ name: 'mode', args: 'plan' })
+    expect(parseSlashCommand('/compact focus on auth')).toEqual({
+      name: 'compact',
+      args: 'focus on auth',
+    })
+    expect(parseSlashCommand('/resume last')).toEqual({ name: 'resume', args: 'last' })
     expect(parseSlashCommand('hello /help')).toBeUndefined()
     expect(parseSlashCommand('/')).toBeUndefined()
   })
 
   it('suggests commands while typing', () => {
-    expect(slashSuggestions('/').map((c) => c.name)).toEqual(['help', 'clear', 'mode', 'quit'])
+    expect(slashSuggestions('/').map((c) => c.name)).toEqual([
+      'help',
+      'clear',
+      'mode',
+      'resume',
+      'undo',
+      'history',
+      'rewind',
+      'compact',
+      'init',
+      'quit',
+    ])
     expect(slashSuggestions('/mo').map((c) => c.name)).toEqual(['mode'])
+    expect(slashSuggestions('/re').map((c) => c.name)).toEqual(['resume', 'rewind'])
     expect(slashSuggestions('/mode plan')).toEqual([])
     expect(slashSuggestions('not a command')).toEqual([])
   })

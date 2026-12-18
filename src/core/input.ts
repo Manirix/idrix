@@ -31,6 +31,16 @@ export const SLASH_COMMANDS: readonly SlashCommandInfo[] = [
   { name: 'help', description: 'List available commands' },
   { name: 'clear', description: 'Clear the conversation view' },
   { name: 'mode', description: 'Switch between PLAN and BUILD', usage: '/mode plan|build' },
+  { name: 'resume', description: 'List or restore a saved session', usage: '/resume [id|last]' },
+  { name: 'undo', description: 'Restore the last file checkpoint' },
+  { name: 'history', description: 'List file checkpoints' },
+  {
+    name: 'rewind',
+    description: 'Rewind code, conversation or both',
+    usage: '/rewind code|conversation|both',
+  },
+  { name: 'compact', description: 'Summarize older conversation turns', usage: '/compact [focus]' },
+  { name: 'init', description: 'Create the project IDRIX.md memory file' },
   { name: 'quit', description: 'Exit Idrix' },
 ]
 

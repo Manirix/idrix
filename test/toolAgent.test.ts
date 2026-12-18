@@ -227,6 +227,142 @@ describe('tool agent (AGENT-1)', () => {
     expect(offered.some((t) => t.name === 'read_file')).toBe(true)
   })
 
+  it('records todo updates in the session, onTodoUpdate and the model conversation', async () => {
+    const model = new MockLanguageModel([
+      {
+        type: 'tool',
+        toolName: 'todo',
+        input: {
+          items: [
+            { content: 'Read the code', status: 'completed' },
+            { content: 'Write tests', status: 'in_progress' },
+          ],
+        },
+      },
+      { type: 'text', text: 'Tasks updated.' },
+    ])
+    const updates: Array<Array<{ content: string; status: string }>> = []
+    const appended: Array<{ role: string; meta?: Record<string, unknown> }> = []
+    const fakeSession = {
+      append: (message: { role: string; meta?: Record<string, unknown> }) => {
+        appended.push(message)
+      },
+    }
+
+    const result = await runToolAgent({
+      model,
+      root,
+      mode: 'build',
+      messages: [{ role: 'user', content: 'plan the work' }],
+      maxSteps: 4,
+      permissionConfig: { rules: DEFAULT_RULES },
+      session: fakeSession as never,
+      onTodoUpdate: (items) => updates.push(items),
+    })
+
+    expect(result.hadDenial).toBe(false)
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).toEqual([
+      { content: 'Read the code', status: 'completed' },
+      { content: 'Write tests', status: 'in_progress' },
+    ])
+    const todoRecord = appended.find((m) => m.meta?.kind === 'todo')
+    expect(todoRecord?.meta?.items).toEqual(updates[0])
+  })
+
+  it('shows a diff preview and forces confirmation for large edits (HIST-3)', async () => {
+    const before = Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n')
+    const after = Array.from({ length: 60 }, (_, i) => `changed ${i}`).join('\n')
+    writeFileSync(join(root, 'big.txt'), before, 'utf8')
+    const model = new MockLanguageModel([
+      { type: 'tool', toolName: 'write_file', input: { path: 'big.txt', content: after } },
+      { type: 'text', text: 'Big file rewritten.' },
+    ])
+    const requests: Array<{ preview?: string; largeEdit?: boolean; allowPersist: boolean }> = []
+
+    const result = await runToolAgent({
+      model,
+      root,
+      mode: 'build',
+      messages: [{ role: 'user', content: 'rewrite big.txt' }],
+      maxSteps: 4,
+      permissionConfig: { rules: DEFAULT_RULES, mode: 'acceptEdits' },
+      askPermission: (request) => {
+        requests.push({
+          preview: request.preview,
+          largeEdit: request.largeEdit,
+          allowPersist: request.allowPersist,
+        })
+        return 'yes'
+      },
+    })
+
+    expect(result.hadDenial).toBe(false)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.largeEdit).toBe(true)
+    expect(requests[0]?.allowPersist).toBe(false)
+    expect(requests[0]?.preview).toContain('--- a/big.txt')
+    expect(requests[0]?.preview).toContain('-line 0')
+    expect(requests[0]?.preview).toContain('+changed 0')
+    expect(readFileSync(join(root, 'big.txt'), 'utf8')).toBe(after)
+  })
+
+  it('never silently writes protected paths, even in acceptEdits (PERM-2)', async () => {
+    const model = new MockLanguageModel([
+      { type: 'tool', toolName: 'write_file', input: { path: '.env', content: 'SECRET=1' } },
+      { type: 'text', text: 'Understood.' },
+    ])
+    const requests: Array<{ allowPersist: boolean; target?: string }> = []
+
+    const result = await runToolAgent({
+      model,
+      root,
+      mode: 'build',
+      messages: [{ role: 'user', content: 'write .env' }],
+      maxSteps: 4,
+      permissionConfig: {
+        rules: { allow: ['write_file(*)', 'write_file(.env*)'], ask: [], deny: [] },
+        mode: 'acceptEdits',
+      },
+      askPermission: (request) => {
+        requests.push({ allowPersist: request.allowPersist, target: request.target })
+        return 'no'
+      },
+    })
+
+    expect(requests).toEqual([{ allowPersist: false, target: '.env' }])
+    expect(result.hadDenial).toBe(true)
+    expect(existsSync(join(root, '.env'))).toBe(false)
+  })
+
+  it('passes the derived persist rule for an approved npm command', async () => {
+    const model = new MockLanguageModel([
+      { type: 'tool', toolName: 'bash', input: { command: 'npm --version' } },
+      { type: 'text', text: 'done' },
+    ])
+    const persisted: Array<{ tool: string; target?: string; rule?: string }> = []
+
+    await runToolAgent({
+      model,
+      root,
+      mode: 'build',
+      messages: [{ role: 'user', content: 'run npm --version' }],
+      maxSteps: 4,
+      permissionConfig: {
+        rules: { allow: ['bash(npm)'], ask: [], deny: [] },
+        mode: 'default',
+      },
+      askPermission: () => 'yes-always',
+      onPersistAllow: (tool, target, rule) => persisted.push({ tool, target, rule }),
+    })
+
+    // `bash(npm)` does not match `npm --version`, so it asked; the derived
+    // rule covers the whole npm command family.
+    expect(persisted).toEqual([
+      { tool: 'bash', target: 'npm --version', rule: 'bash(npm *)' },
+    ])
+  })
+
   it('redacts secrets from tool output before the model sees it', async () => {
     writeFileSync(join(root, 'config.txt'), 'secret = "supersecretvalue123"\n', 'utf8')
     const model = new MockLanguageModel([

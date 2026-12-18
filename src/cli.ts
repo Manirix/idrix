@@ -8,6 +8,9 @@ import { version } from './version.js'
  *
  *   idrix                    launch the TUI
  *   idrix -p "prompt"        headless mode: run one prompt, print, exit
+ *   idrix undo               restore the latest file checkpoint
+ *   idrix history            list file checkpoints for this project
+ *   idrix resume [id|last]   resume a saved session in the TUI
  *   idrix --version          print the version
  *   idrix --help             print usage
  *
@@ -22,6 +25,8 @@ interface ParsedArgs {
   showVersion: boolean
   showHelp: boolean
   root: string
+  command?: 'undo' | 'history' | 'resume'
+  resumeTarget?: string
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -38,6 +43,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       parsed.showVersion = true
     } else if (arg === '--help' || arg === '-h') {
       parsed.showHelp = true
+    } else if (i === 0 && (arg === 'undo' || arg === 'history' || arg === 'resume')) {
+      parsed.command = arg
     } else if (arg === '-p' || arg === '--print') {
       parsed.headlessRequested = true
       const next = argv[i + 1]
@@ -49,8 +56,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
       parsed.headlessRequested = true
       parsed.headlessPrompt = arg.slice('--print='.length)
     } else if (!arg.startsWith('-')) {
-      // A bare argument is treated as the prompt in headless usage.
-      if (parsed.headlessPrompt === undefined) {
+      if (parsed.command === 'resume') {
+        if (parsed.resumeTarget === undefined) parsed.resumeTarget = arg
+      } else if (parsed.command === undefined && parsed.headlessPrompt === undefined) {
+        // A bare argument is treated as the prompt in headless usage.
         parsed.headlessPrompt = arg
         parsed.headlessRequested = true
       }
@@ -65,6 +74,9 @@ const HELP = `idrix ${version}
 Usage:
   idrix                     Launch the interactive terminal UI
   idrix -p "prompt"         Headless mode: run one prompt, print the result, exit
+  idrix undo                Restore the last file checkpoint in this project
+  idrix history             List file checkpoints for this project
+  idrix resume [id|last]    Resume a saved session
   idrix --version           Print the version
   idrix --help              Show this help
 
@@ -85,6 +97,66 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   if (args.showHelp) {
     process.stdout.write(HELP)
     return 0
+  }
+
+  if (args.command === 'undo') {
+    const { describeCheckpoint, undoLatestCheckpoint } = await import('./core/checkpoints.js')
+    try {
+      const checkpoint = undoLatestCheckpoint(args.root)
+      if (!checkpoint) {
+        process.stderr.write('idrix: nothing to undo.\n')
+        return 1
+      }
+      process.stdout.write(`Restored ${describeCheckpoint(args.root, checkpoint)}\n`)
+      return 0
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      process.stderr.write(`idrix: ${message}\n`)
+      return 1
+    }
+  }
+
+  if (args.command === 'history') {
+    const { describeCheckpoint, listProjectCheckpoints } = await import('./core/checkpoints.js')
+    try {
+      const checkpoints = listProjectCheckpoints(args.root)
+      if (checkpoints.length === 0) {
+        process.stdout.write('No file checkpoints for this project.\n')
+        return 0
+      }
+      for (const checkpoint of checkpoints) {
+        process.stdout.write(
+          `${new Date(checkpoint.timestamp).toISOString()}  ${checkpoint.sessionId}  ${describeCheckpoint(args.root, checkpoint)}\n`,
+        )
+      }
+      return 0
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      process.stderr.write(`idrix: ${message}\n`)
+      return 1
+    }
+  }
+
+  let initialSession: string | undefined
+  if (args.command === 'resume') {
+    const { Session, listSessions } = await import('./core/session.js')
+    const requested = args.resumeTarget
+    let target = requested
+    if (target === undefined || target === 'last') {
+      target = listSessions()[0]?.id
+      if (target === undefined) {
+        process.stderr.write('idrix: no saved sessions.\n')
+        return 1
+      }
+    }
+    try {
+      Session.load(target)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      process.stderr.write(`idrix: ${message}\n`)
+      return 1
+    }
+    initialSession = target
   }
 
   if (args.headlessRequested) {
@@ -123,6 +195,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     React.createElement(App, {
       root: args.root,
       version,
+      ...(initialSession !== undefined ? { initialSession } : {}),
     }),
   )
 

@@ -19,9 +19,11 @@ export function PromptBox(props: {
   mode: Mode
   busy: boolean
   root?: string
+  /** Pre-filled text (used by "Edit the plan" in PERM-4). */
+  initialValue?: string
   onSubmit: (text: string) => void
 }): React.JSX.Element {
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState(props.initialValue ?? '')
   const isPlan = props.mode === 'plan'
 
   const mention = activeMention(value)

@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   checkPermission,
+  checkPermissionDetailed,
   narrowPermissionSets,
+  persistRuleFor,
+  ruleMatchesRule,
+  type PermissionConfig,
   type PermissionRules,
 } from '../src/core/permissions.js'
 
@@ -53,6 +57,98 @@ describe('checkPermission', () => {
     expect(checkPermission({ tool: 'write_file', target: 'a.ts' }, cfg)).toBe('allow')
     expect(checkPermission({ tool: 'edit_file', target: 'a.ts' }, cfg)).toBe('allow')
     expect(checkPermission({ tool: 'bash', target: 'ls' }, cfg)).toBe('ask')
+  })
+})
+
+describe('permission modes (PERM-1)', () => {
+  const base = (mode: PermissionConfig['mode'], partial: Partial<PermissionRules> = {}) => ({
+    rules: rules(partial),
+    mode,
+  })
+
+  it('acceptEdits auto-allows edits but still asks for shell', () => {
+    const cfg = base('acceptEdits')
+    expect(checkPermission({ tool: 'write_file', target: 'a.ts' }, cfg)).toBe('allow')
+    expect(checkPermission({ tool: 'edit_file', target: 'a.ts' }, cfg)).toBe('allow')
+    expect(checkPermission({ tool: 'bash', target: 'ls' }, cfg)).toBe('ask')
+  })
+
+  it('acceptEdits still honours deny and ask rules', () => {
+    expect(
+      checkPermission(
+        { tool: 'write_file', target: '.env' },
+        base('acceptEdits', { deny: ['write_file(.env*)'] }),
+      ),
+    ).toBe('deny')
+    expect(
+      checkPermission(
+        { tool: 'write_file', target: 'a.ts' },
+        base('acceptEdits', { ask: ['write_file(a.ts)'] }),
+      ),
+    ).toBe('ask')
+  })
+
+  it('plan mode denies non-read tools even when allow rules match', () => {
+    const cfg = base('plan', { allow: ['write_file', 'bash(*)'] })
+    expect(checkPermission({ tool: 'read_file', target: 'a.ts' }, cfg)).toBe('allow')
+    expect(checkPermission({ tool: 'write_file', target: 'a.ts' }, cfg)).toBe('deny')
+    expect(checkPermission({ tool: 'bash', target: 'ls' }, cfg)).toBe('deny')
+    expect(checkPermissionDetailed({ tool: 'write_file', target: 'a.ts' }, cfg).reason).toMatch(
+      /PLAN mode/,
+    )
+  })
+
+  it('dontAsk allows reads and explicit allow rules, and denies everything else', () => {
+    const cfg = base('dontAsk', { allow: ['bash(npm test*)'], ask: ['bash(git *)'] })
+    expect(checkPermission({ tool: 'read_file', target: 'a.ts' }, cfg)).toBe('allow')
+    expect(checkPermission({ tool: 'bash', target: 'npm test' }, cfg)).toBe('allow')
+    expect(checkPermission({ tool: 'bash', target: 'git status' }, cfg)).toBe('deny')
+    expect(checkPermission({ tool: 'write_file', target: 'a.ts' }, cfg)).toBe('deny')
+  })
+
+  it('deny rules beat every mode', () => {
+    const cfg = base('acceptEdits', { deny: ['write_file(secret.txt)'] })
+    expect(checkPermission({ tool: 'write_file', target: 'secret.txt' }, cfg)).toBe('deny')
+  })
+})
+
+describe('rule syntax (PERM-3)', () => {
+  it('uses path glob semantics for file tools and command semantics for bash', () => {
+    // `*` does not cross `/` for paths; `**` does.
+    expect(ruleMatchesRule('write_file(src/*.ts)', 'write_file', 'src/a.ts')).toBe(true)
+    expect(ruleMatchesRule('write_file(src/*.ts)', 'write_file', 'src/nested/a.ts')).toBe(false)
+    expect(ruleMatchesRule('write_file(src/**/*.ts)', 'write_file', 'src/nested/a.ts')).toBe(true)
+    // For commands `*` matches spaces and slashes.
+    expect(ruleMatchesRule('bash(npm *)', 'bash', 'npm run build -- --watch')).toBe(true)
+    expect(ruleMatchesRule('bash(rm -rf *)', 'bash', 'rm -rf /')).toBe(true)
+    // Windows path separators are normalised.
+    expect(ruleMatchesRule('write_file(src/**)', 'write_file', 'src\\nested\\a.ts')).toBe(true)
+  })
+
+  it('matches bare tool names and wildcarded tool names', () => {
+    expect(ruleMatchesRule('read_file', 'read_file', 'a.ts')).toBe(true)
+    expect(ruleMatchesRule('web_*', 'web_fetch', 'https://example.com')).toBe(true)
+    expect(ruleMatchesRule('read_file(.env*)', 'read_file', '.env.local')).toBe(true)
+  })
+
+  it('persists a command-family rule for simple npm commands', () => {
+    expect(persistRuleFor('bash', 'npm test')).toBe('bash(npm *)')
+    expect(persistRuleFor('bash', 'npm run build')).toBe('bash(npm *)')
+    expect(persistRuleFor('bash', 'npm')).toBe('bash(npm)')
+    expect(ruleMatchesRule(persistRuleFor('bash', 'npm test')!, 'bash', 'npm install')).toBe(true)
+  })
+
+  it('does not widen a compound shell command when persisting', () => {
+    const rule = persistRuleFor('bash', 'npm test && rm -rf /')
+    expect(rule).toBe('bash(npm test && rm -rf /)')
+    expect(ruleMatchesRule(rule!, 'bash', 'npm test')).toBe(false)
+    expect(ruleMatchesRule(rule!, 'bash', 'npm test && rm -rf /')).toBe(true)
+  })
+
+  it('persists exact rules for file paths and refuses targets with glob characters', () => {
+    expect(persistRuleFor('write_file', 'src/a.ts')).toBe('write_file(src/a.ts)')
+    expect(persistRuleFor('bash', 'echo *')).toBeUndefined()
+    expect(persistRuleFor('read_file')).toBe('read_file')
   })
 })
 

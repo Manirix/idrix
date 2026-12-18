@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -66,9 +66,84 @@ describe('config file loading', () => {
       'utf8',
     )
 
-    // loadConfig reads the global file too; in a test environment it is absent
-    // or harmless, so we only assert the project part wins.
-    const cfg = loadConfig(dir)
+    // Isolate from any real ~/.idrix on the developer machine.
+    const home = mkdtempSync(join(tmpdir(), 'idrix-home-'))
+    const cfg = loadConfig(dir, { globalDir: home })
     expect(cfg.permissions.allow).toContain('read_file')
+    expect(cfg.permissions.mode).toBe('default')
+    expect(cfg.gates).toBe('normal')
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it('layers global config, user settings, project settings and local settings (CFG-1)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'idrix-cfg-'))
+    const home = mkdtempSync(join(tmpdir(), 'idrix-home-'))
+    mkdirSync(join(root, '.idrix'), { recursive: true })
+    writeFileSync(
+      join(home, 'config.json'),
+      JSON.stringify({
+        gates: 'strict',
+        limits: { maxStepsPerTurn: 10 },
+        permissions: { allow: ['read_file'], deny: ['bash(rm -rf *)'] },
+      }),
+      'utf8',
+    )
+    writeFileSync(
+      join(home, 'settings.json'),
+      JSON.stringify({
+        gates: 'minimal',
+        permissions: { allow: ['bash(npm *)'], ask: ['write_file'] },
+      }),
+      'utf8',
+    )
+    writeFileSync(
+      join(root, '.idrix', 'settings.json'),
+      JSON.stringify({
+        gates: 'normal',
+        permissions: { allow: ['write_file(src/**)'], mode: 'acceptEdits' },
+      }),
+      'utf8',
+    )
+    writeFileSync(
+      join(root, '.idrix', 'settings.local.json'),
+      JSON.stringify({
+        gates: 'strict',
+        permissions: { mode: 'dontAsk', deny: ['read_file(.env*)'] },
+      }),
+      'utf8',
+    )
+
+    const cfg = loadConfig(root, { globalDir: home })
+    // Scalars: later layers win.
+    expect(cfg.gates).toBe('strict')
+    expect(cfg.permissions.mode).toBe('dontAsk')
+    expect(cfg.limits.maxStepsPerTurn).toBe(10)
+    // Permission rule arrays are unioned across all layers.
+    expect(cfg.permissions.allow).toEqual([
+      'read_file',
+      'bash(npm *)',
+      'write_file(src/**)',
+    ])
+    expect(cfg.permissions.ask).toEqual(['write_file'])
+    expect(cfg.permissions.deny).toEqual(['bash(rm -rf *)', 'read_file(.env*)'])
+
+    rmSync(root, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it('rejects an invalid permission mode', () => {
+    expect(configSchema.safeParse({ permissions: { mode: 'bypass' } }).success).toBe(false)
+    expect(configSchema.safeParse({ gates: 'ultra' }).success).toBe(false)
+  })
+
+  it('reports a clear error for malformed settings JSON', () => {
+    const root = mkdtempSync(join(tmpdir(), 'idrix-cfg-'))
+    const home = mkdtempSync(join(tmpdir(), 'idrix-home-'))
+    mkdirSync(join(root, '.idrix'))
+    writeFileSync(join(root, '.idrix', 'settings.json'), '{ broken', 'utf8')
+    expect(() => loadConfig(root, { globalDir: home })).toThrow(/could not parse/)
+    rmSync(root, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
   })
 })

@@ -1,26 +1,43 @@
 /**
- * Permission engine (MODE-3, and the non-negotiable "reading is free" rule).
+ * Permission engine (MODE-3, PERM-1..3, and the non-negotiable
+ * "reading is free; writes/commands/network require permission" rule).
  *
- * Rule syntax in `.idrix/settings.json`:
+ * Rule syntax in settings files (`.idrix/settings.json`, `settings.local.json`
+ * or the user settings file):
  *   { "permissions": {
  *       "allow": ["read_file", "list_dir", "grep", "bash(npm test*)", "bash(npm run *)"],
  *       "ask":   ["write_file", "edit_file", "bash(*)"],
  *       "deny":  ["bash(rm -rf *)", "read_file(.env*)"] } }
  *
- * Resolution order: deny → ask → allow → default ask.
+ * Resolution order: deny → allow → ask → mode/default.
  *
- * Rules are matched against a "target" string:
- *   - plain tool          → "read_file"
- *   - tool with a target  → "bash(npm test)" / "read_file(src/app.ts)"
+ * Rule shapes:
+ *   - `tool`            matches any call of that tool (tool may contain `*`)
+ *   - `tool(pattern)`   matches calls whose target matches `pattern`
  *
- * Patterns support `*` (any chars except `/` for path-ish targets) and `**`.
- * The tool name itself may contain `*`.
+ * Pattern syntax:
+ *   - For file/path tools: `*` matches within one path segment, `**` crosses
+ *     segments, `?` matches one character.
+ *   - For other tools (e.g. bash commands): `*` matches any run of characters
+ *     (including spaces and `/`), `?` matches one character.
+ *
+ * Permission modes (PERM-1):
+ *   - default     reads are free; everything else asks unless rules say otherwise
+ *   - acceptEdits file writes/edits are allowed (unless deny/ask rules match);
+ *                 shell and other tools still ask
+ *   - plan        read-only tools only; everything else is denied
+ *   - dontAsk     never prompts: non-read tools not explicitly allowed are denied
+ *   (`auto` and `bypass` modes are post-v1 per the plan.)
  *
  * IMPORTANT: skills, plugins and MCP servers can only ever *narrow* permissions.
  * `narrowPermissionSets` is the only way they are allowed to change a decision.
  */
 
 export type Decision = 'allow' | 'ask' | 'deny'
+
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'dontAsk'
+
+export type GateLevel = 'minimal' | 'normal' | 'strict'
 
 export interface PermissionRules {
   allow: string[]
@@ -39,11 +56,19 @@ export interface PermissionRequest {
 
 export interface PermissionConfig {
   rules: PermissionRules
-  /** When true, file edits are auto-accepted but shell commands still ask (MODE-4). */
+  /** Permission mode (PERM-1). Defaults to `default`. */
+  mode?: PermissionMode
+  /** Legacy alias for `mode: 'acceptEdits'` (MODE-4). */
   autoAcceptEdits?: boolean
 }
 
-function globToRegex(glob: string): RegExp {
+export interface PermissionDecision {
+  decision: Decision
+  /** Human-readable reason when the decision was not a default allow/ask. */
+  reason?: string
+}
+
+function globToRegex(glob: string, pathMode: boolean): RegExp {
   let out = ''
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!
@@ -53,10 +78,10 @@ function globToRegex(glob: string): RegExp {
         i++
         if (glob[i + 1] === '/') i++
       } else {
-        out += '.*'
+        out += pathMode ? '[^/]*' : '.*'
       }
     } else if (c === '?') {
-      out += '.'
+      out += pathMode ? '[^/]' : '.'
     } else if ('.+^${}()|[]\\'.includes(c)) {
       out += '\\' + c
     } else {
@@ -66,26 +91,48 @@ function globToRegex(glob: string): RegExp {
   return new RegExp(`^${out}$`)
 }
 
+/** Tools whose target is a project-relative path (path glob semantics). */
+const PATH_TARGET_TOOLS = new Set([
+  'read_file',
+  'write_file',
+  'edit_file',
+  'list_dir',
+  'glob',
+  'grep',
+])
+
+/** Tools that only mutate files (MODE-4 auto-accept-edits scope). */
+export const EDIT_TOOLS = new Set(['write_file', 'edit_file'])
+
+function normalizeTarget(tool: string, target: string | undefined): string | undefined {
+  if (target === undefined) return undefined
+  if (PATH_TARGET_TOOLS.has(tool)) {
+    return target.replace(/\\/g, '/')
+  }
+  return target
+}
+
 /**
- * A rule is either:
- *   "tool"            — matches any call of that tool
- *   "tool(pattern)"   — matches calls of that tool whose target matches pattern
- *
- * Pattern matching: `*` matches any chars except `/`, `**` matches any depth.
- * The tool name itself may contain `*`.
+ * Check whether a rule string matches a tool call.
+ * Exported for tests and for the settings UI.
  */
-function ruleMatches(rule: string, tool: string, target: string | undefined): boolean {
+export function ruleMatchesRule(
+  rule: string,
+  tool: string,
+  target?: string,
+): boolean {
   const open = rule.indexOf('(')
   if (open === -1) {
     // Bare tool name, possibly with a glob.
-    return globToRegex(rule).test(tool)
+    return globToRegex(rule, false).test(tool)
   }
   if (!rule.endsWith(')')) return false
   const ruleTool = rule.slice(0, open)
   const pattern = rule.slice(open + 1, -1)
-  if (!globToRegex(ruleTool).test(tool)) return false
-  if (target === undefined) return false
-  return globToRegex(pattern).test(target)
+  if (!globToRegex(ruleTool, false).test(tool)) return false
+  const normalized = normalizeTarget(tool, target)
+  if (normalized === undefined) return false
+  return globToRegex(pattern, PATH_TARGET_TOOLS.has(tool)).test(normalized)
 }
 
 /** Check whether a requested rule narrows / keeps a current rule. */
@@ -105,85 +152,133 @@ function ruleNarrows(currentRule: string, requestedRule: string): boolean {
 
   // Both have patterns — check narrowing.
   if (currentOpen !== -1 && requestedOpen !== -1) {
-    // currentRule pattern: e.g. "npm test*" or "*"
-    // requestedRule pattern: e.g. "npm test*" or "*"
-    // A requested rule narrows a current rule when the requested pattern is
-    // at least as specific. We consider it narrowing when the requested pattern
-    // has more literal text before any trailing wildcards.
-    // E.g. "bash(npm test*)" narrows "bash(*)".
     const currentPat = currentRule.slice(currentOpen + 1, -1)
     const requestedPat = requestedRule.slice(requestedOpen + 1, -1)
-
-    // If requested pattern is longer/more specific (has more chars before any *),
-    // it narrows the current pattern.
     const curHasStar = currentPat.includes('*')
     const reqHasStar = requestedPat.includes('*')
 
     if (curHasStar && reqHasStar) {
-      // Both have wildcards: the one with more literal text before the * narrows.
       const curPrefix = currentPat.replace('*', '').toLowerCase()
       const reqPrefix = requestedPat.replace('*', '').toLowerCase()
       return reqPrefix.length > curPrefix.length
     }
-
-    if (curHasStar && !reqHasStar) {
-      // Current has wildcard, requested is bare/more specific → requested narrows current.
-      // E.g. current="bash(*)", requested="bash(npm test*)" → requested narrows.
-      return true
-    }
-
-    if (!curHasStar && reqHasStar) {
-      // Current is bare, requested has wildcard → current is more general, requested doesn't narrow.
-      return false
-    }
-
-    // Neither has wildcard: exact match already handled above.
+    if (curHasStar && !reqHasStar) return true
+    if (!curHasStar && reqHasStar) return false
     return false
   }
 
   // Only current has pattern (requested is bare tool).
-  if (currentOpen !== -1 && requestedOpen === -1) {
-    // Current is "bash(*)", requested is bare "bash" → requested narrows current.
-    return true
-  }
-
+  if (currentOpen !== -1 && requestedOpen === -1) return true
   // Only requested has pattern (current is bare tool).
-  if (currentOpen === -1 && requestedOpen !== -1) {
-    // Current is "bash", requested is "bash(npm test*)" → current is more general,
-    // requested doesn't narrow current.
-    return false
-  }
+  if (currentOpen === -1 && requestedOpen !== -1) return false
 
-  // Neither has pattern: already handled exact match above.
   return false
 }
 
+function effectiveMode(cfg: PermissionConfig): PermissionMode {
+  if (cfg.mode) return cfg.mode
+  return cfg.autoAcceptEdits ? 'acceptEdits' : 'default'
+}
+
 /**
- * Decide whether a tool call needs approval.
- * Order: deny → allow → ask → default.
+ * Decide whether a tool call needs approval, with a reason for non-standard
+ * decisions. Order: deny → plan guard → allow → mode → ask → default.
  */
-export function checkPermission(req: PermissionRequest, cfg: PermissionConfig): Decision {
+export function checkPermissionDetailed(
+  req: PermissionRequest,
+  cfg: PermissionConfig,
+): PermissionDecision {
   const { allow, ask, deny } = cfg.rules
   const target = req.target
+  const mode = effectiveMode(cfg)
+  const readOnly = READ_ONLY_TOOLS.has(req.tool)
 
   for (const rule of deny) {
-    if (ruleMatches(rule, req.tool, target)) return 'deny'
-  }
-  for (const rule of allow) {
-    if (ruleMatches(rule, req.tool, target)) return 'allow'
-  }
-  for (const rule of ask) {
-    if (ruleMatches(rule, req.tool, target)) return 'ask'
+    if (ruleMatchesRule(rule, req.tool, target)) {
+      return { decision: 'deny', reason: "Blocked by the project's deny rules." }
+    }
   }
 
-  // MODE-4: auto-accept edits (file writes only), shell commands still ask.
-  if (cfg.autoAcceptEdits && (req.tool === 'write_file' || req.tool === 'edit_file')) {
-    return 'allow'
+  // MODE-1 / PERM-1: plan mode is read-only, even if an allow rule matches.
+  if (mode === 'plan' && !readOnly) {
+    return {
+      decision: 'deny',
+      reason: `${req.tool} is not available in PLAN mode (read-only).`,
+    }
+  }
+
+  for (const rule of allow) {
+    if (ruleMatchesRule(rule, req.tool, target)) {
+      return { decision: 'allow' }
+    }
+  }
+
+  // PERM-1 dontAsk: never prompt; non-read tools that are not explicitly
+  // allowed are denied.
+  if (mode === 'dontAsk') {
+    if (ask.some((rule) => ruleMatchesRule(rule, req.tool, target))) {
+      return {
+        decision: 'deny',
+        reason: 'The project is in dontAsk mode; this action was not explicitly allowed.',
+      }
+    }
+    if (readOnly) return { decision: 'allow' }
+    return {
+      decision: 'deny',
+      reason: 'The project is in dontAsk mode; this action was not explicitly allowed.',
+    }
+  }
+
+  for (const rule of ask) {
+    if (ruleMatchesRule(rule, req.tool, target)) {
+      return { decision: 'ask' }
+    }
+  }
+
+  // MODE-4 / PERM-1: auto-accept edits (file writes only), shell still asks.
+  if (mode === 'acceptEdits' && EDIT_TOOLS.has(req.tool)) {
+    return { decision: 'allow' }
   }
 
   // Default: reading is free, everything else asks.
-  if (READ_ONLY_TOOLS.has(req.tool)) return 'allow'
-  return 'ask'
+  if (readOnly) return { decision: 'allow' }
+  return { decision: 'ask' }
+}
+
+/** Backwards-compatible wrapper returning just the decision. */
+export function checkPermission(req: PermissionRequest, cfg: PermissionConfig): Decision {
+  return checkPermissionDetailed(req, cfg).decision
+}
+
+/**
+ * Derive the permission rule persisted when the user picks
+ * "yes, don't ask again for this project".
+ *
+ * For a simple shell command (no chaining/redirection) the first word becomes
+ * a command pattern, so "yes, don't ask again" for `npm test` persists
+ * `bash(npm *)`. Compound commands are persisted verbatim so approving one
+ * command can never silently approve a chained command.
+ */
+export function persistRuleFor(tool: string, target?: string): string | undefined {
+  if (target === undefined || target.trim() === '') return tool
+  // Glob metacharacters would change the meaning of an "exact" persisted rule.
+  if (/[*?\n\r]/.test(target)) return undefined
+
+  if (tool === 'bash') {
+    const trimmed = target.trim()
+    const compound = /(?:&&|\|\||[;|<>`]|\$\()/.test(trimmed)
+    if (!compound) {
+      const parts = trimmed.split(/\s+/)
+      const head = parts[0] ?? ''
+      if (head !== '' && /^[A-Za-z0-9._/-]+$/.test(head)) {
+        if (parts.length === 1) return `bash(${trimmed})`
+        return `bash(${head} *)`
+      }
+    }
+    return `bash(${trimmed})`
+  }
+
+  return `${tool}(${target})`
 }
 
 /**
@@ -232,14 +327,11 @@ export function narrowPermissionSets(
   return { allow, ask, deny }
 }
 
-export const READ_ONLY_TOOLS = new Set([
-  'read_file',
-  'list_dir',
-  'glob',
-  'grep',
-  'web_search',
-  'web_fetch',
-])
+/**
+ * Tools that do not mutate the filesystem, spawn processes or touch the
+ * network. Writing, commands and network calls always go through permissions.
+ */
+export const READ_ONLY_TOOLS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'todo'])
 
 /** Union of two rule arrays (deduped). */
 function union(a: string[], b: string[]): string[] {

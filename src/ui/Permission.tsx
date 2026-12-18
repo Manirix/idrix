@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 
 import { palette } from './theme.js'
+import { DiffView } from './DiffView.js'
 
 /**
  * The permission prompt (PRD §4 "Permission prompt").
@@ -12,7 +13,8 @@ import { palette } from './theme.js'
  *   3. no, and tell Idrix why
  *
  * The "don't ask again" choice is only offered for rules that can be persisted
- * (a command pattern or a path), never for a one-off.
+ * (a command pattern or a path), never for one-off gates such as protected
+ * paths, strict gates or a large-edit diff confirmation (HIST-3).
  */
 
 export type PermissionChoice = 'yes' | 'yes-always' | 'no'
@@ -26,6 +28,10 @@ export interface PermissionRequestView {
   description?: string
   /** Whether "don't ask again" can be persisted for this request. */
   allowPersist?: boolean
+  /** Unified diff preview for a large edit (HIST-3). */
+  preview?: string
+  /** True when this prompt is a large-edit confirmation gate. */
+  largeEdit?: boolean
 }
 
 export function Permission(props: {
@@ -74,6 +80,14 @@ export function Permission(props: {
           <Text color={palette.dim}>{props.request.description}</Text>
         </Box>
       ) : null}
+
+      {props.request.largeEdit ? (
+        <Box paddingLeft={2}>
+          <Text color={palette.amber}>Large edit — review the diff before applying:</Text>
+        </Box>
+      ) : null}
+
+      {props.request.preview ? <DiffView diff={props.request.preview} /> : null}
 
       <Box flexDirection="column" paddingLeft={2} paddingTop={1}>
         {options.map((opt, i) => (
