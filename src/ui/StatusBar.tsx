@@ -31,9 +31,7 @@ export function StatusBar(props: {
   return (
     <Box paddingTop={1}>
       <Text color={pillColor}>● {isPlan ? 'PLAN' : 'BUILD'}</Text>
-      {!isPlan && permissionLabel ? (
-        <Text color={palette.violet}> · {permissionLabel}</Text>
-      ) : null}
+      {!isPlan && permissionLabel ? <Text color={palette.violet}> · {permissionLabel}</Text> : null}
       {props.gates && props.gates !== 'normal' ? (
         <Text color={palette.dim}> · gates {props.gates}</Text>
       ) : null}

@@ -116,11 +116,7 @@ function normalizeTarget(tool: string, target: string | undefined): string | und
  * Check whether a rule string matches a tool call.
  * Exported for tests and for the settings UI.
  */
-export function ruleMatchesRule(
-  rule: string,
-  tool: string,
-  target?: string,
-): boolean {
+export function ruleMatchesRule(rule: string, tool: string, target?: string): boolean {
   const open = rule.indexOf('(')
   if (open === -1) {
     // Bare tool name, possibly with a glob.

@@ -10,8 +10,7 @@ export function TodoList(props: { items: TodoItem[] }): React.JSX.Element {
     <Box flexDirection="column" marginTop={1}>
       <Text color={palette.dim}>Tasks ({todoProgress(props.items)})</Text>
       {props.items.map((item, i) => {
-        const icon =
-          item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '☐'
+        const icon = item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '☐'
         const color =
           item.status === 'completed'
             ? palette.success

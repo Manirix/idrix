@@ -358,9 +358,7 @@ describe('tool agent (AGENT-1)', () => {
 
     // `bash(npm)` does not match `npm --version`, so it asked; the derived
     // rule covers the whole npm command family.
-    expect(persisted).toEqual([
-      { tool: 'bash', target: 'npm --version', rule: 'bash(npm *)' },
-    ])
+    expect(persisted).toEqual([{ tool: 'bash', target: 'npm --version', rule: 'bash(npm *)' }])
   })
 
   it('redacts secrets from tool output before the model sees it', async () => {

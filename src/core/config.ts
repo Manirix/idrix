@@ -188,7 +188,10 @@ export interface LoadConfigOptions {
  * Load and merge all configuration layers.
  * Invalid config throws with a path so the user can fix it.
  */
-export function loadConfig(cwd: string = process.cwd(), options: LoadConfigOptions = {}): IdrixConfig {
+export function loadConfig(
+  cwd: string = process.cwd(),
+  options: LoadConfigOptions = {},
+): IdrixConfig {
   const home = options.globalDir ?? globalDir()
   const layers = [
     readJsonFile(globalConfigPath(home)),

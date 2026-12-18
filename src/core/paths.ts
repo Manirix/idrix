@@ -128,10 +128,7 @@ export function toRelative(root: string, abs: string): string {
  *   - `.env`, `.env.*`     environment secret files (except example templates)
  */
 export function protectedPathReason(relativePath: string): string | undefined {
-  const rel = relativePath
-    .replace(/\\/g, '/')
-    .replace(/^\.\//, '')
-    .replace(/\/+$/, '')
+  const rel = relativePath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   if (rel === '.git' || rel.startsWith('.git/')) return 'the .git directory'
   if (rel === '.idrix' || rel.startsWith('.idrix/')) return 'Idrix configuration/history'
   const base = rel.split('/').pop() ?? rel

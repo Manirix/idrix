@@ -23,9 +23,10 @@ export function normalizeTodoItems(raw: unknown): TodoItem[] | undefined {
     if (typeof item !== 'object' || item === null) continue
     const rec = item as Record<string, unknown>
     if (typeof rec.content !== 'string' || rec.content.trim() === '') continue
-    const status = typeof rec.status === 'string' && STATUSES.has(rec.status as TodoStatus)
-      ? (rec.status as TodoStatus)
-      : 'pending'
+    const status =
+      typeof rec.status === 'string' && STATUSES.has(rec.status as TodoStatus)
+        ? (rec.status as TodoStatus)
+        : 'pending'
     out.push({ content: rec.content, status })
   }
   return out

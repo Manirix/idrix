@@ -30,11 +30,7 @@ import {
   undoLatestCheckpoint,
 } from './core/checkpoints.js'
 import { addProjectPermissionRule } from './core/settings.js'
-import {
-  persistRuleFor,
-  type PermissionConfig,
-  type PermissionMode,
-} from './core/permissions.js'
+import { persistRuleFor, type PermissionConfig, type PermissionMode } from './core/permissions.js'
 import { formatTodoList, type TodoItem } from './core/todo.js'
 import { resolveRole } from './providers/registry.js'
 import { redactSecrets } from './core/redact.js'
@@ -570,9 +566,7 @@ export function App(props: AppProps): React.JSX.Element {
             } else {
               const lines = [
                 'Saved sessions (newest first):',
-                ...list
-                  .slice(0, 10)
-                  .map((s) => `${s.id} — ${s.title} (${s.updatedAt})`),
+                ...list.slice(0, 10).map((s) => `${s.id} — ${s.title} (${s.updatedAt})`),
                 ...(list.length > 10 ? [`… ${list.length - 10} more`] : []),
                 'Use /resume <id> or /resume last.',
               ]

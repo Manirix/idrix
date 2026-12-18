@@ -1,11 +1,5 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  unlinkSync,
-} from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
+import { join, relative } from 'node:path'
 
 import { writeFileAtomic } from './atomic.js'
 
@@ -240,7 +234,10 @@ export function listProjectCheckpoints(root: string): Checkpoint[] {
     }
   }
   return out.sort(
-    (a, b) => b.timestamp - a.timestamp || b.sessionId.localeCompare(a.sessionId) || b.id.localeCompare(a.id),
+    (a, b) =>
+      b.timestamp - a.timestamp ||
+      b.sessionId.localeCompare(a.sessionId) ||
+      b.id.localeCompare(a.id),
   )
 }
 

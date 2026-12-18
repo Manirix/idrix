@@ -45,11 +45,9 @@ describe('human-in-the-loop gates (AGENT-4)', () => {
     expect(env.allowPersist).toBe(false)
     expect(env.reason).toMatch(/Protected path/i)
 
-    const settings = evaluateGate(
-      { tool: 'edit_file', target: '.idrix/settings.json' },
-      allowed,
-      { root },
-    )
+    const settings = evaluateGate({ tool: 'edit_file', target: '.idrix/settings.json' }, allowed, {
+      root,
+    })
     expect(settings.decision).toBe('ask')
     expect(settings.allowPersist).toBe(false)
   })
@@ -163,12 +161,14 @@ describe('human-in-the-loop gates (AGENT-4)', () => {
       mode: 'build',
       permissionMode: 'default',
     })
-    expect(applyPlanApproval('auto-accept-edits', { mode: 'plan', permissionMode: 'default' })).toEqual(
-      { mode: 'build', permissionMode: 'acceptEdits' },
+    expect(
+      applyPlanApproval('auto-accept-edits', { mode: 'plan', permissionMode: 'default' }),
+    ).toEqual({ mode: 'build', permissionMode: 'acceptEdits' })
+    expect(applyPlanApproval('keep-planning', { mode: 'plan', permissionMode: 'default' })).toEqual(
+      {
+        mode: 'plan',
+        permissionMode: 'default',
+      },
     )
-    expect(applyPlanApproval('keep-planning', { mode: 'plan', permissionMode: 'default' })).toEqual({
-      mode: 'plan',
-      permissionMode: 'default',
-    })
   })
 })

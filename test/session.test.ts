@@ -195,10 +195,11 @@ describe('Session history, rewind and compact (HIST-1, SESS-1, SESS-2)', () => {
     expect(session.messages().map((m) => m.content)).toEqual(['first', 'answer one'])
     // The log still contains every original record plus the rewind marker.
     expect(session.rawMessages().length).toBe(5)
-    expect(Session.load(session.id).messages().map((m) => m.content)).toEqual([
-      'first',
-      'answer one',
-    ])
+    expect(
+      Session.load(session.id)
+        .messages()
+        .map((m) => m.content),
+    ).toEqual(['first', 'answer one'])
   })
 
   it('compacts older turns into a summary and keeps recent turns verbatim', () => {
@@ -223,10 +224,12 @@ describe('Session history, rewind and compact (HIST-1, SESS-1, SESS-2)', () => {
     // Reloading applies the compaction marker too.
     const reloaded = Session.load(session.id)
     expect(reloaded.messages()[0]?.content).toContain('focus: auth')
-    expect(reloaded.messages().slice(1).map((m) => m.content)).toEqual([
-      'request 4',
-      'response 4',
-    ])
+    expect(
+      reloaded
+        .messages()
+        .slice(1)
+        .map((m) => m.content),
+    ).toEqual(['request 4', 'response 4'])
   })
 
   it('does nothing when there is nothing old enough to compact', () => {

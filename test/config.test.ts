@@ -120,11 +120,7 @@ describe('config file loading', () => {
     expect(cfg.permissions.mode).toBe('dontAsk')
     expect(cfg.limits.maxStepsPerTurn).toBe(10)
     // Permission rule arrays are unioned across all layers.
-    expect(cfg.permissions.allow).toEqual([
-      'read_file',
-      'bash(npm *)',
-      'write_file(src/**)',
-    ])
+    expect(cfg.permissions.allow).toEqual(['read_file', 'bash(npm *)', 'write_file(src/**)'])
     expect(cfg.permissions.ask).toEqual(['write_file'])
     expect(cfg.permissions.deny).toEqual(['bash(rm -rf *)', 'read_file(.env*)'])
 

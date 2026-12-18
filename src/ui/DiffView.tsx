@@ -28,9 +28,7 @@ export function DiffView(props: { diff: string; maxLines?: number }): React.JSX.
           {line === '' ? ' ' : line}
         </Text>
       ))}
-      {hidden > 0 ? (
-        <Text color={palette.dim}>… ({hidden} more diff lines)</Text>
-      ) : null}
+      {hidden > 0 ? <Text color={palette.dim}>… ({hidden} more diff lines)</Text> : null}
     </Box>
   )
 }

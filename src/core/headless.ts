@@ -50,8 +50,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
     return { exitCode: 1, text: '', error: redactSecrets(errorMessage(err)) }
   }
 
-  const mode: Mode =
-    options.mode ?? (config.permissions.mode === 'plan' ? 'plan' : 'build')
+  const mode: Mode = options.mode ?? (config.permissions.mode === 'plan' ? 'plan' : 'build')
   const permissionMode = effectivePermissionMode(config.permissions.mode, mode)
 
   let model: LanguageModel
