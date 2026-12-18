@@ -31,7 +31,16 @@ export const SLASH_COMMANDS: readonly SlashCommandInfo[] = [
   { name: 'help', description: 'List available commands' },
   { name: 'clear', description: 'Clear the conversation view' },
   { name: 'mode', description: 'Switch between PLAN and BUILD', usage: '/mode plan|build' },
+  {
+    name: 'model',
+    description: 'List or switch a role model for this session',
+    usage: '/model [role provider/model]',
+  },
   { name: 'resume', description: 'List or restore a saved session', usage: '/resume [id|last]' },
+  { name: 'fork', description: 'Fork the current session', usage: '/fork [title]' },
+  { name: 'rename', description: 'Rename the current session', usage: '/rename <title>' },
+  { name: 'export', description: 'Export the session as Markdown', usage: '/export [path]' },
+  { name: 'context', description: 'Show estimated context-window usage' },
   { name: 'undo', description: 'Restore the last file checkpoint' },
   { name: 'history', description: 'List file checkpoints' },
   {
@@ -41,6 +50,8 @@ export const SLASH_COMMANDS: readonly SlashCommandInfo[] = [
   },
   { name: 'compact', description: 'Summarize older conversation turns', usage: '/compact [focus]' },
   { name: 'cost', description: 'Show token usage and estimated cost' },
+  { name: 'status', description: 'Show mode, roles, session and usage status' },
+  { name: 'doctor', description: 'Check configuration, providers and API keys' },
   { name: 'init', description: 'Create the project IDRIX.md memory file' },
   { name: 'quit', description: 'Exit Idrix' },
 ]
@@ -161,6 +172,29 @@ export function toUserMessageContent(prepared: PreparedMessage): UserMessageCont
       mediaType: image.mediaType,
     })),
   ]
+}
+
+/**
+ * CTX-2 — append dynamic per-turn context (e.g. the current task list) to the
+ * newest user message, at the end of the prompt. The system prompt and earlier
+ * turns stay byte-identical so providers can reuse their prompt cache.
+ */
+export function appendTurnContext(
+  content: UserMessageContent,
+  dynamicContext: string | undefined,
+): UserMessageContent {
+  if (dynamicContext === undefined || dynamicContext.trim() === '') return content
+  if (typeof content === 'string') return `${content}\n\n${dynamicContext}`
+  let appended = false
+  const parts = content.map((part) => {
+    if (!appended && part.type === 'text') {
+      appended = true
+      return { ...part, text: `${part.text}\n\n${dynamicContext}` }
+    }
+    return part
+  })
+  if (!appended) parts.push({ type: 'text', text: dynamicContext })
+  return parts
 }
 
 const IMAGE_MEDIA_TYPES: Record<string, string> = {

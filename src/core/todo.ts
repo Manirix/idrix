@@ -56,6 +56,16 @@ export function formatTodoList(items: readonly TodoItem[]): string {
   return items.map((item) => `${MARK[item.status]} ${item.content}`).join('\n')
 }
 
+/**
+ * Dynamic todo block appended to the newest user turn (CTX-2 prompt-cache
+ * layout) rather than to the stable system prompt, so the cached prompt prefix
+ * stays identical as the task list changes.
+ */
+export function formatTodoPromptContext(items: readonly TodoItem[]): string | undefined {
+  const list = formatTodoList(items)
+  return list === '' ? undefined : `Current task list:\n${list}`
+}
+
 /** Short status summary, e.g. "2/5 done". */
 export function todoProgress(items: readonly TodoItem[]): string {
   const done = items.filter((item) => item.status === 'completed').length

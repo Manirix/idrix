@@ -33,17 +33,24 @@ describe('slash commands (UX-2)', () => {
       'help',
       'clear',
       'mode',
+      'model',
       'resume',
+      'fork',
+      'rename',
+      'export',
+      'context',
       'undo',
       'history',
       'rewind',
       'compact',
       'cost',
+      'status',
+      'doctor',
       'init',
       'quit',
     ])
-    expect(slashSuggestions('/mo').map((c) => c.name)).toEqual(['mode'])
-    expect(slashSuggestions('/re').map((c) => c.name)).toEqual(['resume', 'rewind'])
+    expect(slashSuggestions('/mo').map((c) => c.name)).toEqual(['mode', 'model'])
+    expect(slashSuggestions('/re').map((c) => c.name)).toEqual(['resume', 'rename', 'rewind'])
     expect(slashSuggestions('/mode plan')).toEqual([])
     expect(slashSuggestions('not a command')).toEqual([])
   })

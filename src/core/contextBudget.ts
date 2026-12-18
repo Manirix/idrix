@@ -163,3 +163,67 @@ export function autoCompactSession(
     ...(summary !== undefined ? { summary } : {}),
   }
 }
+
+export interface ContextReportOptions extends ContextBudgetOptions {
+  messages: readonly SessionMessage[]
+  contextWindow: number
+  /** Tokens used by the system prompt (outside Session.messages()). */
+  systemTokens?: number
+  modelLabel?: string
+}
+
+export interface ContextReport {
+  modelLabel?: string
+  messageCount: number
+  sessionTokens: number
+  systemTokens: number
+  usedTokens: number
+  contextWindow: number
+  budgetTokens: number
+  remainingTokens: number
+  percentUsed: number
+  overBudget: boolean
+}
+
+/** CTX-1 — estimated context usage for `/context`. */
+export function contextReport(options: ContextReportOptions): ContextReport {
+  const sessionTokens = estimateSessionTokens(options.messages)
+  const systemTokens = Math.max(0, Math.round(options.systemTokens ?? 0))
+  const usedTokens = sessionTokens + systemTokens
+  const contextWindow = Math.max(1, Math.floor(options.contextWindow))
+  const budgetTokens = contextBudget(contextWindow, options)
+  return {
+    ...(options.modelLabel !== undefined ? { modelLabel: options.modelLabel } : {}),
+    messageCount: options.messages.length,
+    sessionTokens,
+    systemTokens,
+    usedTokens,
+    contextWindow,
+    budgetTokens,
+    remainingTokens: Math.max(0, budgetTokens - usedTokens),
+    percentUsed: Math.min(100, (usedTokens / contextWindow) * 100),
+    overBudget: usedTokens > budgetTokens,
+  }
+}
+
+function formatNumber(value: number): string {
+  return value.toLocaleString('en-US')
+}
+
+export function formatContextReport(report: ContextReport): string {
+  const percent =
+    report.percentUsed >= 10 ? report.percentUsed.toFixed(0) : report.percentUsed.toFixed(1)
+  const lines = [
+    `Context${report.modelLabel !== undefined ? ` (${report.modelLabel})` : ''}:`,
+    `  Window: ${formatNumber(report.contextWindow)} tokens`,
+    `  Estimated used: ${formatNumber(report.usedTokens)} (${percent}%) — conversation ${formatNumber(report.sessionTokens)}, system ${formatNumber(report.systemTokens)}`,
+    `  Auto-compact budget: ${formatNumber(report.budgetTokens)}; remaining before compaction: ${formatNumber(report.remainingTokens)}`,
+    `  Active messages: ${report.messageCount}`,
+  ]
+  if (report.overBudget) {
+    lines.push(
+      '  At or over the auto-compact threshold; the next turn will compact older messages.',
+    )
+  }
+  return lines.join('\n')
+}

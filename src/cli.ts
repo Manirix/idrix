@@ -192,7 +192,7 @@ Roles: code, planner, vision, fast. API keys go to ~/.idrix/credentials
 In the TUI:
   shift+tab                 Switch between PLAN and BUILD mode
   esc                       Interrupt the current turn
-  /help                     List every command (including /cost)
+  /help                     List every command (including /model, /context, /doctor)
 `
 
 function cliErrorMessage(err: unknown): string {

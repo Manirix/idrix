@@ -1,13 +1,7 @@
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
+import { writeFileAtomic } from './atomic.js'
 import { compactActiveMessages, type CompactResult } from './compact.js'
 import { globalDir } from './config.js'
 import { summarizeUsage, type UsageRecord, type UsageSummary } from './cost.js'
@@ -98,6 +92,22 @@ function isSessionMessage(value: unknown): value is SessionMessage {
 }
 
 /**
+ * Effective session title: the latest `title` control record (from `/rename`
+ * or `/fork`), otherwise the first active user message (SESS-3).
+ */
+export function sessionTitleFromRecords(raw: readonly SessionMessage[]): string {
+  let renamed: string | undefined
+  for (const message of raw) {
+    if (message.role !== 'system' || message.meta?.kind !== 'title') continue
+    const value = message.meta.title
+    if (typeof value === 'string' && value.trim() !== '') renamed = value.trim()
+  }
+  if (renamed !== undefined) return renamed
+  const first = activeMessagesFrom(raw).find((m) => m.role === 'user')
+  return first?.content.slice(0, 80) ?? '(empty session)'
+}
+
+/**
  * Replay control records to produce the active conversation.
  *   - `rewind` keeps the first N active messages.
  *   - `compact` replaces the active conversation with a synthetic summary
@@ -160,13 +170,11 @@ export class Session {
       root,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
-      title: firstMessage.slice(0, 80),
+      title: redactSecrets(firstMessage).slice(0, 80),
     }
     const session = new Session(meta)
-    const dir = sessionsDir()
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-    // Create the file so `/resume` can list an empty session too.
-    writeFileSync(sessionPath(id), '', 'utf8')
+    // Create the file atomically so `/resume` can list an empty session too.
+    writeFileAtomic(sessionPath(id), '', 'utf8')
     return session
   }
 
@@ -177,14 +185,12 @@ export class Session {
       throw new Error(`Idrix: no session with id "${id}".`)
     }
     const raw = readSessionMessages(id)
-    const active = activeMessagesFrom(raw)
-    const first = raw.find((m) => m.role === 'user') ?? active.find((m) => m.role === 'user')
     const meta: SessionMeta = {
       id,
       root: '',
       createdAt: raw[0]?.ts ?? new Date().toISOString(),
       updatedAt: raw[raw.length - 1]?.ts ?? new Date().toISOString(),
-      title: first?.content.slice(0, 80) ?? '(empty session)',
+      title: sessionTitleFromRecords(raw),
     }
     return new Session(meta, meta.title, meta.updatedAt, raw.length)
   }
@@ -269,6 +275,43 @@ export class Session {
       },
     })
     return { ...result, ...(focus !== undefined ? { focus } : {}) }
+  }
+
+  /** SESS-3 — rename this session (append-only title record). */
+  rename(title: string): string {
+    const nextTitle = redactSecrets(title).trim().slice(0, 120)
+    if (nextTitle === '') throw new Error('Session title must not be empty.')
+    this.append({
+      role: 'system',
+      content: `[session renamed to ${nextTitle}]`,
+      meta: { kind: 'title', title: nextTitle },
+    })
+    this.title = nextTitle
+    return nextTitle
+  }
+
+  /**
+   * SESS-3 — fork this session into a new append-only JSONL file. All records
+   * (messages, compaction/todo/usage state) are copied and the fork starts
+   * with a title record, so the original session is left untouched.
+   */
+  fork(title?: string): Session {
+    const now = new Date()
+    const newId = newSessionId(now)
+    const raw = this.rawMessages()
+    const lines = raw.map((message) => JSON.stringify(message))
+    writeFileAtomic(sessionPath(newId), lines.length > 0 ? `${lines.join('\n')}\n` : '', 'utf8')
+    const rawTitle = title !== undefined && title.trim() !== '' ? title : `${this.title} (fork)`
+    const nextTitle = redactSecrets(rawTitle).trim().slice(0, 120) || '(fork)'
+    const forked = new Session({
+      id: newId,
+      root: this.root,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      title: nextTitle,
+    })
+    forked.rename(nextTitle)
+    return Session.load(newId)
   }
 
   /** PROV-7 — persist one turn's token usage and estimated cost (redacted). */
@@ -377,14 +420,70 @@ export function listSessions(): SessionSummary[] {
     const id = name.replace(/\.jsonl$/, '')
     const raw = readSessionMessages(id)
     const messages = activeMessagesFrom(raw)
-    const first = messages.find((m) => m.role === 'user')
     out.push({
       id,
-      title: first?.content.slice(0, 80) ?? '(empty session)',
+      title: sessionTitleFromRecords(raw),
       updatedAt: raw[raw.length - 1]?.ts ?? '',
       root: '',
       messageCount: messages.length,
     })
   }
   return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}
+
+/** SESS-3 — render a session's active conversation as Markdown. */
+export function sessionToMarkdown(session: Session): string {
+  const meta = session.meta
+  const lines: string[] = [
+    `# ${meta.title}`,
+    '',
+    `- Session: ${meta.id}`,
+    `- Exported: ${new Date().toISOString()}`,
+    `- Messages: ${session.messages().length}`,
+    '',
+  ]
+  for (const message of session.messages()) {
+    if (message.role === 'system') {
+      if (message.meta?.kind === 'compaction-summary') {
+        lines.push('## Compaction summary', '', message.content, '')
+      }
+      continue
+    }
+    if (message.role === 'tool') {
+      lines.push(`## Tool: ${message.tool ?? 'tool'}`, '', message.content, '')
+    } else {
+      lines.push(message.role === 'assistant' ? '## Assistant' : '## User', '', message.content, '')
+    }
+  }
+  return redactSecrets(lines.join('\n'))
+}
+
+export interface ExportSessionOptions {
+  /** Project root used for the default filename and relative paths. */
+  root: string
+  /** Optional path; relative paths resolve against root, absolute paths are used as given. */
+  path?: string
+}
+
+export interface ExportedSession {
+  path: string
+  bytes: number
+}
+
+/** SESS-3 — write a Markdown export atomically and return its path. */
+export function exportSessionToFile(
+  session: Session,
+  options: ExportSessionOptions,
+): ExportedSession {
+  const target = options.path?.trim()
+  const path =
+    target === undefined || target === ''
+      ? join(options.root, `idrix-session-${session.id}.md`)
+      : isAbsolute(target)
+        ? resolve(target)
+        : resolve(options.root, target)
+  const content = sessionToMarkdown(session)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileAtomic(path, `${content}\n`, 'utf8')
+  return { path, bytes: Buffer.byteLength(content, 'utf8') }
 }

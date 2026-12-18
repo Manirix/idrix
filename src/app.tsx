@@ -17,18 +17,33 @@ import {
   planApprovalOptions,
   type PlanApprovalChoice,
 } from './agents/humanInLoop.js'
-import { effectivePermissionMode, loadConfig, type IdrixConfig } from './core/config.js'
+import { effectivePermissionMode, globalDir, loadConfig, type IdrixConfig } from './core/config.js'
 import { type Mode } from './core/modes.js'
 import { buildSystemPrompt } from './core/context.js'
 import {
   autoCompactSession,
+  contextReport,
   estimateModelTokens,
   estimateTextTokens,
+  formatContextReport,
 } from './core/contextBudget.js'
 import { toModelMessages } from './core/conversation.js'
 import { estimateUsageCost, formatCostLabel, formatCostReport } from './core/cost.js'
+import {
+  applyModelSwitch,
+  formatDoctorReport,
+  formatModelList,
+  formatStatusReport,
+  runDoctor,
+} from './core/diagnostics.js'
 import { initProjectMemory } from './core/init.js'
-import { Session, listSessions, loadSessionState, type SessionMessage } from './core/session.js'
+import {
+  Session,
+  exportSessionToFile,
+  listSessions,
+  loadSessionState,
+  type SessionMessage,
+} from './core/session.js'
 import {
   FileCheckpointStore,
   describeCheckpoint,
@@ -37,12 +52,13 @@ import {
 } from './core/checkpoints.js'
 import { addProjectPermissionRule } from './core/settings.js'
 import { persistRuleFor, type PermissionConfig, type PermissionMode } from './core/permissions.js'
-import { formatTodoList, type TodoItem } from './core/todo.js'
-import { assertModelCapabilities } from './providers/capabilities.js'
+import { formatTodoPromptContext, type TodoItem } from './core/todo.js'
+import { assertModelCapabilities, resolveModelCapabilities } from './providers/capabilities.js'
 import { createFallbackModel } from './providers/fallback.js'
 import { resolveRoleChain, selectRole } from './providers/registry.js'
 import { redactSecrets } from './core/redact.js'
 import {
+  appendTurnContext,
   parseSlashCommand,
   prepareUserMessage,
   SLASH_COMMANDS,
@@ -75,11 +91,6 @@ interface PromptDraft {
 
 function errorText(err: unknown): string {
   return redactSecrets(err instanceof Error ? err.message : String(err))
-}
-
-function todoExtra(items: readonly TodoItem[]): string | undefined {
-  const list = formatTodoList(items)
-  return list === '' ? undefined : `Current task list:\n${list}`
 }
 
 function rowsFromSession(active: readonly SessionMessage[], nextId: () => string): ChatRow[] {
@@ -280,12 +291,9 @@ export function App(props: AppProps): React.JSX.Element {
         mode: effectivePermissionMode(permissionMode, turnMode),
       }
       let previousHistory = historyRef.current
-      const todoLines = todoExtra(todosRef.current)
-      const system = buildSystemPrompt({
-        root: props.root,
-        mode: turnMode,
-        ...(todoLines !== undefined ? { extra: todoLines } : {}),
-      })
+      // CTX-2: the system prompt stays stable for prompt caching. Dynamic
+      // per-turn context (the task list) is appended to the newest user turn.
+      const system = buildSystemPrompt({ root: props.root, mode: turnMode })
 
       setBusy(true)
       try {
@@ -295,7 +303,7 @@ export function App(props: AppProps): React.JSX.Element {
         for (const entry of chain) {
           assertModelCapabilities(
             entry.capabilities,
-            { tools: true, vision: hasImages },
+            { tools: true, vision: hasImages, streaming: true },
             `${entry.providerName}/${entry.modelId}`,
           )
         }
@@ -305,7 +313,10 @@ export function App(props: AppProps): React.JSX.Element {
         // context budget.
         const userMessage: ModelMessage = {
           role: 'user',
-          content: toUserMessageContent(prepared),
+          content: appendTurnContext(
+            toUserMessageContent(prepared),
+            formatTodoPromptContext(todosRef.current),
+          ),
         }
         const compaction = autoCompactSession(session, {
           contextWindow: primary.capabilities.contextWindow,
@@ -617,6 +628,8 @@ export function App(props: AppProps): React.JSX.Element {
         setRows((prev) => [...prev, { kind: 'notice', id: nextId(), text }])
       }
 
+      if (!config) return
+
       switch (command.name) {
         case 'help':
           notice(
@@ -756,6 +769,134 @@ export function App(props: AppProps): React.JSX.Element {
           )
           break
         }
+        case 'context': {
+          const activeSession = sessionRef.current
+          try {
+            const roleName = selectRole({ mode, hasImages: false })
+            const roleConfig = config.roles[roleName]
+            if (!roleConfig) {
+              throw new Error(
+                `Unknown role "${roleName}". Configured roles: ${Object.keys(config.roles).join(', ') || '(none)'}.`,
+              )
+            }
+            const capabilities = resolveModelCapabilities(
+              config,
+              roleConfig.provider,
+              roleConfig.model,
+            )
+            const report = contextReport({
+              messages: activeSession?.messages() ?? [],
+              contextWindow: capabilities.contextWindow,
+              systemTokens: estimateTextTokens(buildSystemPrompt({ root: props.root, mode })),
+              autoCompactAt: config.limits.autoCompactAt,
+              reserveTokens: config.limits.contextReserveTokens,
+              modelLabel: `${roleConfig.provider}/${roleConfig.model}`,
+            })
+            notice(formatContextReport(report))
+          } catch (err) {
+            notice(errorText(err))
+          }
+          break
+        }
+        case 'model': {
+          const args = command.args.trim()
+          if (args === '') {
+            notice(formatModelList(config))
+            break
+          }
+          try {
+            const switched = applyModelSwitch(config, args)
+            setConfig(switched.config)
+            notice(
+              `Model for role ${switched.role} set to ${switched.provider}/${switched.model} for this session. Edit ~/.idrix/config.json to persist.`,
+            )
+          } catch (err) {
+            notice(errorText(err))
+          }
+          break
+        }
+        case 'status': {
+          notice(
+            formatStatusReport({
+              config,
+              mode,
+              permissionMode: effectivePermissionMode(permissionMode, mode),
+              gates: config.gates,
+              ...(sessionRef.current !== null ? { session: sessionRef.current } : {}),
+            }),
+          )
+          break
+        }
+        case 'doctor': {
+          notice(formatDoctorReport(runDoctor({ config, home: globalDir() })))
+          break
+        }
+        case 'fork': {
+          const activeSession = sessionRef.current
+          if (!activeSession) {
+            notice('Nothing to fork yet — send a message first.')
+            break
+          }
+          try {
+            const forked = activeSession.fork(command.args.trim() || undefined)
+            sessionRef.current = forked
+            checkpointsRef.current = new FileCheckpointStore(props.root, forked.id)
+            const active = forked.messages()
+            historyRef.current = toModelMessages(active)
+            setRows([
+              ...rowsFromSession(active, nextId),
+              {
+                kind: 'notice',
+                id: nextId(),
+                text: `Forked session ${activeSession.id} into ${forked.id} — ${forked.meta.title}.`,
+              },
+            ])
+            setPendingPlan(null)
+            setCostLabel(formatCostLabel(forked.usage()))
+          } catch (err) {
+            setRows((prev) => [...prev, { kind: 'error', id: nextId(), text: errorText(err) }])
+          }
+          break
+        }
+        case 'rename': {
+          const activeSession = sessionRef.current
+          if (!activeSession) {
+            notice('No active session to rename.')
+            break
+          }
+          const title = command.args.trim()
+          if (title === '') {
+            notice('Usage: /rename <title>')
+            break
+          }
+          try {
+            const nextTitle = activeSession.rename(title)
+            notice(`Renamed session ${activeSession.id} to "${nextTitle}".`)
+          } catch (err) {
+            notice(errorText(err))
+          }
+          break
+        }
+        case 'export': {
+          const activeSession = sessionRef.current
+          if (!activeSession) {
+            notice('No active session to export.')
+            break
+          }
+          try {
+            const target = command.args.trim()
+            const exported = exportSessionToFile(activeSession, {
+              root: props.root,
+              ...(target !== '' ? { path: target } : {}),
+            })
+            notice(
+              `Exported session ${activeSession.id} to ${exported.path} (${exported.bytes} bytes).`,
+            )
+          } catch (err) {
+            setRows((prev) => [...prev, { kind: 'error', id: nextId(), text: errorText(err) }])
+          }
+          break
+        }
         case 'init': {
           try {
             const result = initProjectMemory(props.root)
@@ -774,7 +915,7 @@ export function App(props: AppProps): React.JSX.Element {
           break
       }
     },
-    [exit, nextId, props.root, restoreSession, runTurn],
+    [config, exit, mode, nextId, permissionMode, props.root, restoreSession, runTurn],
   )
 
   if (configError) {

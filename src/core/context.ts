@@ -105,7 +105,11 @@ export function loadMemoryScopes(
 export interface ContextOptions {
   root: string
   mode: Mode
-  /** Extra guidance for the current turn (e.g. the todo list). */
+  /**
+   * Extra guidance appended to the system prompt. Keep this stable across
+   * turns for prompt caching (CTX-2); changing per-turn content such as the
+   * todo list belongs at the end of the newest user message instead.
+   */
   extra?: string
   /** Override the global ~/.idrix directory (tests). */
   globalDir?: string
