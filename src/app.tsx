@@ -20,7 +20,13 @@ import {
 import { effectivePermissionMode, loadConfig, type IdrixConfig } from './core/config.js'
 import { type Mode } from './core/modes.js'
 import { buildSystemPrompt } from './core/context.js'
+import {
+  autoCompactSession,
+  estimateModelTokens,
+  estimateTextTokens,
+} from './core/contextBudget.js'
 import { toModelMessages } from './core/conversation.js'
+import { estimateUsageCost, formatCostLabel, formatCostReport } from './core/cost.js'
 import { initProjectMemory } from './core/init.js'
 import { Session, listSessions, loadSessionState, type SessionMessage } from './core/session.js'
 import {
@@ -32,7 +38,9 @@ import {
 import { addProjectPermissionRule } from './core/settings.js'
 import { persistRuleFor, type PermissionConfig, type PermissionMode } from './core/permissions.js'
 import { formatTodoList, type TodoItem } from './core/todo.js'
-import { resolveRole } from './providers/registry.js'
+import { assertModelCapabilities } from './providers/capabilities.js'
+import { createFallbackModel } from './providers/fallback.js'
+import { resolveRoleChain, selectRole } from './providers/registry.js'
 import { redactSecrets } from './core/redact.js'
 import {
   parseSlashCommand,
@@ -102,6 +110,7 @@ export function App(props: AppProps): React.JSX.Element {
   const [pendingPlan, setPendingPlan] = useState<PendingPlan | null>(null)
   const [draft, setDraft] = useState<PromptDraft | null>(null)
   const [sessions] = useState(() => listSessions())
+  const [costLabel, setCostLabel] = useState<string | undefined>(undefined)
 
   const abortRef = useRef<AbortController | null>(null)
   const sessionRef = useRef<Session | null>(null)
@@ -153,6 +162,7 @@ export function App(props: AppProps): React.JSX.Element {
       historyRef.current = toModelMessages(active)
       setRows(rowsFromSession(active, nextId))
       setPendingPlan(null)
+      setCostLabel(formatCostLabel(loadedSession.usage()))
 
       if (announce) {
         const tasks =
@@ -233,7 +243,6 @@ export function App(props: AppProps): React.JSX.Element {
       const prepared = prepareUserMessage(userText, props.root)
       const userRowId = nextId()
       setRows((prev) => [...prev, { kind: 'user', id: userRowId, text: prepared.displayText }])
-      session.append({ role: 'user', content: prepared.displayText })
 
       const attachmentNotices: ChatRow[] = []
       for (const image of prepared.images) {
@@ -270,24 +279,85 @@ export function App(props: AppProps): React.JSX.Element {
         },
         mode: effectivePermissionMode(permissionMode, turnMode),
       }
-      const previousHistory = historyRef.current
+      let previousHistory = historyRef.current
       const todoLines = todoExtra(todosRef.current)
       const system = buildSystemPrompt({
         root: props.root,
         mode: turnMode,
         ...(todoLines !== undefined ? { extra: todoLines } : {}),
       })
-      const messages: ModelMessage[] = [
-        { role: 'system', content: system },
-        ...previousHistory,
-        { role: 'user', content: toUserMessageContent(prepared) },
-      ]
 
       setBusy(true)
       try {
-        const role = resolveRole(config, 'code')
+        const hasImages = prepared.images.length > 0
+        const roleName = selectRole({ mode: turnMode, hasImages })
+        const chain = resolveRoleChain(config, roleName)
+        for (const entry of chain) {
+          assertModelCapabilities(
+            entry.capabilities,
+            { tools: true, vision: hasImages },
+            `${entry.providerName}/${entry.modelId}`,
+          )
+        }
+        const primary = chain[0]!
+
+        // CORE-5: compact older turns before the prompt crosses the model's
+        // context budget.
+        const userMessage: ModelMessage = {
+          role: 'user',
+          content: toUserMessageContent(prepared),
+        }
+        const compaction = autoCompactSession(session, {
+          contextWindow: primary.capabilities.contextWindow,
+          autoCompactAt: config.limits.autoCompactAt,
+          reserveTokens: config.limits.contextReserveTokens,
+          extraTokens: estimateTextTokens(system) + estimateModelTokens([userMessage]),
+        })
+        if (compaction.compacted) {
+          previousHistory = toModelMessages(session.messages())
+          setRows((prev) => [
+            ...prev,
+            {
+              kind: 'notice',
+              id: nextId(),
+              text: `Auto-compacted ${compaction.removedCount} earlier message${
+                compaction.removedCount === 1 ? '' : 's'
+              } to fit the ${primary.capabilities.contextWindow.toLocaleString()} token context window of ${primary.providerName}/${primary.modelId}.`,
+            },
+          ])
+        }
+
+        session.append({ role: 'user', content: prepared.displayText })
+        const messages: ModelMessage[] = [
+          { role: 'system', content: system },
+          ...previousHistory,
+          userMessage,
+        ]
+
+        const fallback = createFallbackModel(chain, {
+          onRetry: ({ model: entry, attempt, maxRetries }) => {
+            setRows((prev) => [
+              ...prev,
+              {
+                kind: 'notice',
+                id: nextId(),
+                text: `Rate limited by ${entry.providerName}/${entry.modelId}; retry ${attempt}/${maxRetries}.`,
+              },
+            ])
+          },
+          onFallback: ({ from, to }) => {
+            setRows((prev) => [
+              ...prev,
+              {
+                kind: 'notice',
+                id: nextId(),
+                text: `Rate limited by ${from.providerName}/${from.modelId}; falling back to ${to.providerName}/${to.modelId}.`,
+              },
+            ])
+          },
+        })
         const result = await runToolAgent({
-          model: role.model,
+          model: fallback,
           root: props.root,
           mode: turnMode,
           messages,
@@ -433,6 +503,21 @@ export function App(props: AppProps): React.JSX.Element {
           messages.push({ role: 'assistant', content: result.text })
         }
         historyRef.current = messages.slice(1)
+
+        if (result.usage.totalTokens > 0) {
+          const used = fallback.activeModel
+          const estimate = estimateUsageCost(result.usage, used.capabilities)
+          session.recordUsage({
+            provider: used.providerName,
+            model: used.modelId,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            totalTokens: result.usage.totalTokens,
+            costUSD: estimate.costUSD,
+            free: estimate.free,
+          })
+          setCostLabel(formatCostLabel(session.usage()))
+        }
 
         if (result.aborted) {
           setRows((prev) => [
@@ -662,6 +747,15 @@ export function App(props: AppProps): React.JSX.Element {
           )
           break
         }
+        case 'cost': {
+          const activeSession = sessionRef.current
+          notice(
+            activeSession
+              ? formatCostReport(activeSession.usage())
+              : 'No usage recorded in this session yet.',
+          )
+          break
+        }
         case 'init': {
           try {
             const result = initProjectMemory(props.root)
@@ -727,7 +821,12 @@ export function App(props: AppProps): React.JSX.Element {
         )}
       </Box>
 
-      <StatusBar mode={mode} permissionMode={effectiveMode} gates={config.gates} />
+      <StatusBar
+        mode={mode}
+        permissionMode={effectiveMode}
+        gates={config.gates}
+        {...(costLabel !== undefined ? { cost: costLabel } : {})}
+      />
     </Box>
   )
 }

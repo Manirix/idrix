@@ -38,6 +38,7 @@ describe('slash commands (UX-2)', () => {
       'history',
       'rewind',
       'compact',
+      'cost',
       'init',
       'quit',
     ])

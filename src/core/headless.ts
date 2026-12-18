@@ -4,11 +4,14 @@ import { runToolAgent, type ToolAgentResult } from '../agents/toolAgent.js'
 import { FileCheckpointStore } from './checkpoints.js'
 import { effectivePermissionMode, loadConfig, type IdrixConfig } from './config.js'
 import { buildSystemPrompt } from './context.js'
+import { estimateUsageCost, type UsageRecord } from './cost.js'
 import { prepareUserMessage, toUserMessageContent } from './input.js'
 import type { Mode } from './modes.js'
 import { redactSecrets } from './redact.js'
 import { Session } from './session.js'
-import { resolveRole } from '../providers/registry.js'
+import { assertModelCapabilities } from '../providers/capabilities.js'
+import { createFallbackModel } from '../providers/fallback.js'
+import { resolveRoleChain, selectRole } from '../providers/registry.js'
 
 /**
  * Headless mode (`idrix -p "prompt"`) — HL-1 minimal, CORE-4, PERM-7.
@@ -18,6 +21,10 @@ import { resolveRole } from '../providers/registry.js'
  * immediately, so the process always terminates and the exit code reflects
  * success: 0 when the turn completed, 1 on config/model errors, aborts or
  * denied tool calls.
+ *
+ * Model selection uses roles (PROV-2): image attachments use `vision`, plan
+ * mode uses `planner`, otherwise `code`; the configured fallback chain and
+ * 429 retry handling are always applied (PROV-4).
  */
 
 export interface HeadlessOptions {
@@ -27,7 +34,7 @@ export interface HeadlessOptions {
   signal?: AbortSignal
   /** Test seam: config to use instead of loading from disk. */
   config?: IdrixConfig
-  /** Test seam: model to use instead of resolving the `code` role. */
+  /** Test seam: model to use instead of resolving the configured role. */
   model?: LanguageModel
   /** Set false to avoid writing session/checkpoint files (tests). */
   persist?: boolean
@@ -52,16 +59,52 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
 
   const mode: Mode = options.mode ?? (config.permissions.mode === 'plan' ? 'plan' : 'build')
   const permissionMode = effectivePermissionMode(config.permissions.mode, mode)
+  const prepared = prepareUserMessage(options.prompt, options.root)
+  const hasImages = prepared.images.length > 0
+  const notices: string[] = []
 
   let model: LanguageModel
+  let fallbackModel: ReturnType<typeof createFallbackModel> | undefined
+  let activeModel:
+    | {
+        providerName: string
+        modelId: string
+        capabilities: Parameters<typeof estimateUsageCost>[1]
+      }
+    | undefined
   try {
-    model = options.model ?? resolveRole(config, 'code').model
+    if (options.model) {
+      model = options.model
+    } else {
+      const roleName = selectRole({ mode, hasImages })
+      const chain = resolveRoleChain(config, roleName)
+      for (const entry of chain) {
+        assertModelCapabilities(
+          entry.capabilities,
+          { tools: true, vision: hasImages },
+          `${entry.providerName}/${entry.modelId}`,
+        )
+      }
+      const fallback = createFallbackModel(chain, {
+        onRetry: ({ model: m, attempt, maxRetries }) => {
+          notices.push(
+            `Rate limited by ${m.providerName}/${m.modelId}; retry ${attempt}/${maxRetries}.`,
+          )
+        },
+        onFallback: ({ from, to }) => {
+          notices.push(
+            `Rate limited by ${from.providerName}/${from.modelId}; falling back to ${to.providerName}/${to.modelId}.`,
+          )
+        },
+      })
+      fallbackModel = fallback
+      model = fallback
+    }
   } catch (err) {
     return { exitCode: 1, text: '', error: redactSecrets(errorMessage(err)) }
   }
 
   const persist = options.persist !== false
-  const prepared = prepareUserMessage(options.prompt, options.root)
   let session: Session | undefined
   let checkpoints: FileCheckpointStore | undefined
   try {
@@ -95,6 +138,51 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
           }
         : undefined,
     })
+    result.warnings.push(...notices)
+
+    if (session) {
+      if (fallbackModel) {
+        const used = fallbackModel.activeModel
+        activeModel = {
+          providerName: used.providerName,
+          modelId: used.modelId,
+          capabilities: used.capabilities,
+        }
+      }
+      const used =
+        activeModel ??
+        (model && typeof model === 'object'
+          ? {
+              providerName:
+                typeof (model as { provider?: unknown }).provider === 'string'
+                  ? (model as { provider: string }).provider
+                  : 'custom',
+              modelId:
+                typeof (model as { modelId?: unknown }).modelId === 'string'
+                  ? (model as { modelId: string }).modelId
+                  : 'model',
+              capabilities: {
+                tools: true,
+                vision: hasImages,
+                streaming: true,
+                contextWindow: 128_000,
+              },
+            }
+          : undefined)
+      if (used && result.usage.totalTokens > 0) {
+        const estimate = estimateUsageCost(result.usage, used.capabilities)
+        const record: UsageRecord = {
+          provider: used.providerName,
+          model: used.modelId,
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+          totalTokens: result.usage.totalTokens,
+          costUSD: estimate.costUSD,
+          free: estimate.free,
+        }
+        session.recordUsage(record)
+      }
+    }
 
     const text = redactSecrets(result.text)
     if (text) session?.append({ role: 'assistant', content: text })

@@ -40,6 +40,7 @@ export const SLASH_COMMANDS: readonly SlashCommandInfo[] = [
     usage: '/rewind code|conversation|both',
   },
   { name: 'compact', description: 'Summarize older conversation turns', usage: '/compact [focus]' },
+  { name: 'cost', description: 'Show token usage and estimated cost' },
   { name: 'init', description: 'Create the project IDRIX.md memory file' },
   { name: 'quit', description: 'Exit Idrix' },
 ]
