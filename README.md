@@ -210,10 +210,22 @@ Permission rule arrays (`allow`, `ask`, `deny`) are combined across layers.
   local (`<project>/IDRIX.local.md`). File contents are treated as untrusted
   data, and secrets are redacted before anything is sent or logged.
 
+## Bundled skills
+
+The `skills/` directory contains the v1 skill content: design
+(`design-taste`, `frontend-design`, `design-md`, `image-prompt-enhance`,
+`ui-ux-review`), engineering (`code-review`, `testing`, `security-audit`,
+`project-setup`) and the nine `team-*` workflow stages. Each skill is a
+`SKILL.md` file with YAML frontmatter. The loader and the `idrix skills add`
+review flow are Phase 4 work; until then these files are reference content, not
+active commands. Third-party design skills (`impeccable`,
+`design-motion-principles`) are not bundled or copied; see
+`THIRD_PARTY_NOTICES.md`.
+
 ## Roadmap
 
-Later phases add the design engine, skills, web tools and screenshots, MCP,
-security review/audit, subagents and the team workflow.
+Later phases add the design engine, the skill loader, web tools and screenshots,
+MCP, security review/audit, subagents and the team workflow.
 
 ## License
 

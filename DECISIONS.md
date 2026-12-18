@@ -818,3 +818,34 @@ offline in `test/parity.test.ts`; status/doctor never print keys. `/model`
 changes are session-scoped by design (persist with a config edit or `idrix
 providers add`). Not implemented beyond the minimal semantics because the
 parity document is absent (e.g. JSON export, cross-project session search).
+
+---
+
+## D-039 — Bundled skill content and third-party design policy
+
+**Context.** The Phase 4 loader and install flow are not implemented yet, but
+the bundled `SKILL.md` content is being authored now. The PRD lists
+`impeccable` and `design-motion-principles` as third-party design skills and
+requires either original equivalents or install-on-demand after licence review.
+
+**Decision.**
+
+- The 18 own/adapted skills under `skills/` are written as original Idrix prose
+  with `name`, `description` and `allowed-tools` frontmatter.
+- The `team-*` skills implement the PRD §5.8 stages: one clarifying question at
+  a time, 2-3 approaches, approval gates, 2-5 minute tasks with exact paths and
+  verification, a fresh subagent per task, spec review then quality review,
+  red-green-refactor, evidence-based verification and the merge / PR / keep /
+  discard finish menu. Superpowers attribution stays in
+  `THIRD_PARTY_NOTICES.md`.
+- `security-audit` keeps the local-only hard scope, the PRD §5.9 vulnerability
+  classes, the false-positive filters and the six-field finding format.
+- `impeccable` and `design-motion-principles` are not copied or bundled.
+  Idrix's original equivalents are the craft and motion guidance in
+  `frontend-design` and the critique rules in `design-taste` /
+  `ui-ux-review`. The third-party skills remain install-on-demand once
+  `idrix skills add` lands.
+
+**Consequence.** The repository has the complete skill content, but no loader
+yet; the skills are not active in the TUI until Phase 4's loader and install
+flow are implemented. No third-party text is reproduced.
