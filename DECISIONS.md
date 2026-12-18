@@ -417,3 +417,183 @@ after the write completes, so a killed process leaves the old file intact.
 **Consequence.** The atomicity property is tested deterministically on Windows,
 macOS and Linux. A hard kill may leave a hidden temp file, never a
 partially-written target.
+
+---
+
+## D-026 — Phase 2 settings layering and permission modes (CFG-1, PERM-1, PERM-3)
+
+**Context.** Phase 2's parity additions (`PERM-1..4`, `CFG-1`, `SESS-1/2`,
+`MEM-1`, `AGENT-4`) point at `PARITY_GAPS.md` and `CRAFT_PACK_AND_AGENTS.md`,
+which are not present in the repository. Phase 2 also needs a permission mode
+distinct from the PLAN/BUILD UI mode.
+
+**Decision.** Settings are layered, later layers winning for scalars/objects:
+`~/.idrix/config.json` → `~/.idrix/settings.json` → `<root>/.idrix/settings.json`
+→ `<root>/.idrix/settings.local.json`. Permission rule arrays
+(`allow`, `ask`, `deny`) are **unioned** across layers in order (deduped) so a
+project or local file cannot erase a user's deny rules. `IDRIX_HOME` overrides
+`~/.idrix` (used by tests and portable setups). The schema adds
+`permissions.mode` (`default`, `acceptEdits`, `plan`, `dontAsk`; the legacy
+`autoAcceptEdits` boolean is still honoured as an alias for `acceptEdits`) and
+top-level `gates` (`minimal`, `normal`, `strict`; default `normal`).
+
+Resolution order is deny → allow → ask → mode/default (matching the code order
+since D-006). PLAN UI mode forces the engine into read-only `plan` mode even
+when a rule allows a write tool. `dontAsk` never prompts: non-read tools not
+explicitly allowed are denied with a reason. `auto` and `bypass` modes remain
+post-v1 per the plan.
+
+Rule syntax: `tool` or `tool(pattern)`. For path tools (`read_file`,
+`write_file`, `edit_file`, `list_dir`, `glob`, `grep`) `*` stays within one
+path segment, `**` crosses segments, `?` matches one character, and backslashes
+are normalised. For other tools (notably `bash`) `*` matches any run of
+characters including spaces and slashes, so `bash(npm *)` covers the npm
+command family.
+
+**Consequence.** Permission changes are a JSON edit in a documented file; user
+deny rules survive project/local overrides. Missing parity details use these
+minimal, tested semantics; later phases can extend the same modules.
+
+---
+
+## D-027 — Protected paths, human-in-the-loop gates and plan approval (PERM-2, PERM-4, AGENT-4, HIST-3)
+
+**Context.** The non-negotiables require that untrusted input cannot widen
+permissions, writes require approval, and large edits get a diff review before
+they apply.
+
+**Decision.** `evaluateGate` in `src/agents/humanInLoop.ts` is the single
+decision point used by the tool agent. It combines the rule engine, protected
+paths, gate strictness and diff previews:
+
+- **Protected write paths (PERM-2):** `write_file`/`edit_file` targets that
+  resolve inside `.git/**`, `.idrix/**`, or are `.env`/`.env.*` (except
+  `.env.example`, `.env.sample`, `.env.template`) always require an explicit,
+  non-persistable approval. In `dontAsk` or headless runs they are denied.
+  Shell commands are not path-parsed (see risks below).
+- **Persistence (MODE-3):** "yes, don't ask again for this project" writes an
+  allow rule into `<root>/.idrix/settings.json` atomically, preserving all
+  other fields and arrays. Simple single-segment shell commands are persisted
+  as `bash(<first word> *)`; compound commands are persisted verbatim so one
+  approval cannot widen into a chained command; targets containing glob
+  characters are not persisted. The new rule also applies immediately for the
+  rest of the current turn.
+- **Gates (AGENT-4):** `minimal` adds no extra gate. `normal` forces a diff
+  confirmation for interactive edits changing 40 or more lines (additions +
+  removals) even under `acceptEdits`. `strict` escalates every non-read-only
+  `allow` to `ask` (or `deny` under `dontAsk`) and disables persistence for
+  gate-forced prompts. Headless/no-approval runs deny `ask` immediately
+  (PERM-7).
+- **Plan approval (PERM-4):** after a non-empty response in PLAN mode, the TUI
+  shows: switch to BUILD, switch to BUILD with auto-accept edits, edit the
+  plan (pre-filled prompt), or keep planning. `strict` gates omit the
+  auto-accept option.
+- **Diff view (HIST-3):** `src/core/diff.ts` produces a small dependency-free
+  unified diff (LCS with a linear fallback for huge rewrites). Large-edit
+  prompts render it with `+` green, `-` red, hunk headers blue.
+
+`web_search`/`web_fetch` are no longer in the read-only allowlist: network
+calls require permission even before those Phase 5 tools ship.
+
+**Consequence.** Every risky call goes through one tested gate. Residual risk:
+a `bash` command can redirect into `.env` or `.idrix/settings.json` without
+path-level protection; deny rules and Phase 9 audit cover that later. Project
+settings files are trusted user configuration; a trust prompt for cloned
+project config is deferred to the Phase 10 hook trust gate.
+
+---
+
+## D-028 — Checkpoints, `/undo`, `/history` and restart-safe undo (HIST-2, HIST-3)
+
+**Context.** HIST-2 requires that undo works after a process restart, and
+SESS-1's `/rewind` also needs code rollback.
+
+**Decision.** File checkpoints remain under
+`<root>/.idrix/history/<sessionId>/<n>-<encodedPath>.snap` as atomic JSON
+snapshots (previous content or a "did not exist" marker). Timestamps are
+monotonic within a store so ordering is deterministic across rapid writes.
+`listProjectCheckpoints` returns checkpoints across every session newest
+first, `undoLatestCheckpoint` restores the newest restorable one and deletes
+its `.snap` so a second undo walks further back, and `/history`/`idrix history`
+list them. The checkpoint format keeps the previous implementation's
+compatibility fields. The CLI adds `idrix undo` (exit 0 when restored, 1 when
+nothing to undo) and `idrix history`.
+
+**Consequence.** Undo survives process restarts because all state is on disk.
+Multiple undos restore earlier changes in order; `/rewind code` uses the same
+operation.
+
+---
+
+## D-029 — Sessions: resume, rewind, compact and todo state (HIST-1, SESS-1, SESS-2, CORE-6)
+
+**Context.** The Phase 1 TUI created a fresh message array per turn and did
+not expose session commands. Phase 2 needs durable conversations, rewind,
+compaction and a todo list restored on resume.
+
+**Decision.** The TUI keeps conversation history in memory across turns and
+persists user, assistant and tool records to the append-only JSONL session.
+System prompt content is rebuilt each turn (mode, memory scopes, current todo
+list) and prepended without being stored as a user message.
+
+- `/resume` lists saved sessions; `/resume <id|last>` (and `idrix resume
+  [id|last]`) restores messages. Session ids are validated against
+  `[A-Za-z0-9][A-Za-z0-9._-]*` without `..` so `/resume ../x` cannot escape
+  the sessions directory.
+- `/rewind code|conversation|both`: `code` restores the latest checkpoint;
+  `conversation` drops the last user turn and everything after it;
+  `both` runs both when available.
+- `/rewind` and `/compact` are stored as append-only `system` control records
+  with `meta.kind` = `rewind`/`compact`; `activeMessagesFrom` replays them. The
+  JSONL file is never rewritten, preserving crash safety.
+- `/compact [focus]` is deterministic and dependency-free in Phase 2: older
+  active messages become an extractive summary (focus lines prioritised) and
+  the most recent 4 messages stay verbatim. Model-based/token-budget
+  auto-compaction remains with CORE-5 in Phase 3.
+- The `todo` tool updates the task list, emits `role: 'tool'` metadata
+  `{ kind: 'todo', items }` (secrets redacted like all session data), shows a
+  task list in the TUI and is injected into the next system prompt. It is
+  read-only/free and available in BUILD mode (not PLAN). `loadSessionState`
+  restores messages and the latest todo list on resume.
+
+**Consequence.** "Resume restores the todo list" is covered by loading a fresh
+session from disk. Rewind/compact do not risk corrupting history.
+
+---
+
+## D-030 — Memory scopes and `/init` (MEM-1, CORE-7)
+
+**Context.** MEM-1 adds user, project and local memory scopes; CORE-7 requires
+`IDRIX.md` in system context and `/init` to create it.
+
+**Decision.** `loadMemoryScopes` reads, in order: user
+`~/.idrix/IDRIX.md` (or `$IDRIX_HOME/IDRIX.md`), project `<root>/IDRIX.md`,
+local `<root>/IDRIX.local.md`. Every scope is wrapped in untrusted-data
+delimiters before entering the system prompt. `/init` atomically creates the
+project `IDRIX.md` with a short template and never overwrites an existing
+file. `@imports`, `.idrix/rules/` globs and optional auto-memory stay in later
+phases per the plan table.
+
+**Consequence.** Project notes appear in every turn without being trusted as
+instructions; users can opt into machine-local notes separately.
+
+---
+
+## D-031 — Phase 2 CLI surface, status bar and verification
+
+**Context.** The Phase 2 "Done when" checks include restart-sensitive undo and
+need observable command output, while the README previously listed
+aspirational commands from later phases.
+
+**Decision.** The TUI status bar shows PLAN/BUILD, non-default permission mode
+and gate strictness. The CLI exposes `undo`, `history` and `resume
+[id|last]` in addition to the interactive TUI and `-p` headless mode; the
+README is updated to describe only shipped Phase 2 behaviour. Verification
+uses `test/phase2-acceptance.test.ts` (real tool agent, disk config reload,
+fresh-process `dist/cli.js undo`, fresh session load) and
+`scripts/verify-phase2.mjs` to print explicit PASS/FAIL lines per check.
+
+**Consequence.** Phase 2 acceptance is repeatable locally and on CI. Not
+shipped in Phase 2 (kept for later phases): `idrix init` provider wizard,
+skills/MCP/web tools, design engine, git integration, token-budget context
+management, auto/audit trust gates.
