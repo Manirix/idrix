@@ -1,0 +1,165 @@
+{
+  "status": "pass",
+  "file": "test/fixtures/ai-look-page.html",
+  "score": "14/14",
+  "rules": [
+    "gradient",
+    "gradient-decoration",
+    "glassmorphism",
+    "glow",
+    "emoji-icon",
+    "three-column-cards",
+    "blob",
+    "centered-hero-cta",
+    "intro-pill",
+    "filler-copy",
+    "lorem-ipsum",
+    "default-blue",
+    "rounded-2xl",
+    "no-interaction"
+  ],
+  "hitCount": 20,
+  "hits": [
+    {
+      "rule": "gradient-decoration",
+      "label": "Decorative gradient without a design reason",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 10,
+      "evidence": "background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);"
+    },
+    {
+      "rule": "gradient-decoration",
+      "label": "Decorative gradient without a design reason",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 17,
+      "evidence": "background: linear-gradient(45deg, rgba(255,255,255,0.1), rgba(255,255,255,0.05));"
+    },
+    {
+      "rule": "gradient-decoration",
+      "label": "Decorative gradient without a design reason",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 61,
+      "evidence": "background: linear-gradient(to right, #f7931e, #da5a3e);"
+    },
+    {
+      "rule": "gradient-decoration",
+      "label": "Decorative gradient without a design reason",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 128,
+      "evidence": "background: linear-gradient(90deg, #ffd93d, #ff6b6b);"
+    },
+    {
+      "rule": "gradient",
+      "label": "Purple/blue/pink default gradients",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 10,
+      "evidence": "background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);"
+    },
+    {
+      "rule": "glassmorphism",
+      "label": "Glassmorphism / backdrop blur cards",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 23,
+      "evidence": "backdrop-filter: blur(20px);"
+    },
+    {
+      "rule": "glow",
+      "label": "Neon glow shadows or glowing borders",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 29,
+      "evidence": "box-shadow: 0 0 30px rgba(139, 92, 246, 0.8);"
+    },
+    {
+      "rule": "emoji-icon",
+      "label": "Emoji used as icons or section markers",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 34,
+      "evidence": ".icon::before { content: \"✨\"; }"
+    },
+    {
+      "rule": "emoji-icon",
+      "label": "Emoji used as icons or section markers",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 171,
+      "evidence": "<span class=\"emoji-marker\">✨</span>"
+    },
+    {
+      "rule": "emoji-icon",
+      "label": "Emoji used as icons or section markers",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 176,
+      "evidence": "<span class=\"emoji-marker\">🚀</span>"
+    },
+    {
+      "rule": "emoji-icon",
+      "label": "Emoji used as icons or section markers",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 181,
+      "evidence": "<span class=\"emoji-marker\">💡</span>"
+    },
+    {
+      "rule": "three-column-cards",
+      "label": "Identical three-column icon/title/text cards",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 170,
+      "evidence": "<div class=\"service rounded-card\">…</div>"
+    },
+    {
+      "rule": "blob",
+      "label": "Floating blurred blobs/orbs",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 23,
+      "evidence": "backdrop-filter: blur(20px);"
+    },
+    {
+      "rule": "centered-hero-cta",
+      "label": "Centered gradient hero with two stacked CTAs",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 59,
+      "evidence": "Centered hero combines a gradient with two CTA buttons"
+    },
+    {
+      "rule": "intro-pill",
+      "label": "\"New\" / \"Introducing\" pill above hero",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 157,
+      "evidence": "<span class=\"pill\">Introducing"
+    },
+    {
+      "rule": "filler-copy",
+      "label": "Marketing filler copy",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 160,
+      "evidence": "<p>Revolutionary platform that Elevate your business, Unleash your potential, Seamless integration, Cutting-edge technology, All-in-one s..."
+    },
+    {
+      "rule": "lorem-ipsum",
+      "label": "Lorem ipsum or placeholder copy",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 161,
+      "evidence": "<p class=\"placeholder\">Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>"
+    },
+    {
+      "rule": "default-blue",
+      "label": "Default Inter + framework-blue buttons",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 97,
+      "evidence": "background: #3b82f6;"
+    },
+    {
+      "rule": "rounded-2xl",
+      "label": "Uniform rounded-2xl with the same soft shadow",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": 107,
+      "evidence": "border-radius: 1.5rem;"
+    },
+    {
+      "rule": "no-interaction",
+      "label": "Text-only page with no imagery, motion or interaction",
+      "file": "C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html",
+      "line": null,
+      "evidence": "imagery=false motion=false interactive=true"
+    }
+  ],
+  "report": "Design linter: 14/14 across 1 file(s)\n1. Purple/blue/pink default gradients — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:10\n2. Decorative gradient without a design reason (4 hits) — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:10\n3. Glassmorphism / backdrop blur cards — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:23\n4. Neon glow shadows or glowing borders — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:29\n5. Emoji used as icons or section markers (4 hits) — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:34\n6. Identical three-column icon/title/text cards — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:170\n7. Floating blurred blobs/orbs — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:23\n8. Centered gradient hero with two stacked CTAs — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:59\n9. \"New\" / \"Introducing\" pill above hero — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:157\n10. Marketing filler copy — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:160\n11. Lorem ipsum or placeholder copy — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:161\n12. Default Inter + framework-blue buttons — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:97\n13. Uniform rounded-2xl with the same soft shadow — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html:107\n14. Text-only page with no imagery, motion or interaction — C:\\Users\\idris\\OneDrive\\Desktop\\idrix\\test\\fixtures\\ai-look-page.html"
+}

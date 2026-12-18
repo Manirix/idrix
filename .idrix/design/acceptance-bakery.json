@@ -1,0 +1,32 @@
+{
+  "task": "Build a landing page for Mama Tee's Bakery in Freetown. Warm, local, orders by WhatsApp.",
+  "status": "pass",
+  "lint": {
+    "score": "0/14",
+    "rules": [],
+    "report": "Design linter: 0/14 across 1 file(s)\nNo banned patterns found."
+  },
+  "brief": ".idrix/design/brief.md",
+  "references": ".idrix/refs/mama-tee-bakery-ref.md",
+  "referenceCount": 4,
+  "page": ".idrix/design/landing-page.html",
+  "features": {
+    "scrollReveal": true,
+    "hoverStates": true,
+    "realCopy": true,
+    "noGradients": true,
+    "reducedMotion": true
+  },
+  "screenshots": {
+    "desktop": ".idrix/design/screenshots/desktop.png",
+    "mobile": ".idrix/design/screenshots/mobile.png",
+    "desktopFull": ".idrix/design/screenshots/desktop-full.png",
+    "mobileFull": ".idrix/design/screenshots/mobile-full.png",
+    "viewports": {
+      "desktop": "1280x800",
+      "mobile": "390x844",
+      "desktopFull": "1280x2498",
+      "mobileFull": "390x4049"
+    }
+  }
+}

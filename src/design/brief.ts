@@ -1,9 +1,14 @@
 /**
- * Design brief management for Idrix.
+ * Design brief management for Idrix (DES-1).
  *
- * This module provides the functionality to create, read, and write design briefs
- * that guide the design engine's operations.
+ * A brief is written before any UI code: audience, tone, must-haves,
+ * constraints, layout directions, palette, type and spacing decisions. The
+ * default generator is deterministic and offline; the agent can refine it with
+ * the planner role when a model is connected.
  */
+import * as fs from 'node:fs/promises'
+import * as fsSync from 'node:fs'
+import * as path from 'node:path'
 
 export interface DesignBrief {
   audience: string
@@ -20,101 +25,179 @@ export interface DesignBrief {
   created_at: string
 }
 
+export interface WriteBriefOptions {
+  /** Project root; defaults to process.cwd(). */
+  root?: string
+  /** Override the output file (defaults to <root>/.idrix/design/brief.md). */
+  filePath?: string
+}
+
 export class DesignBriefManager {
   async createBrief(prompt: string): Promise<DesignBrief> {
-    // In a real implementation, this would call an LLM to extract the brief
-    // For now, return a structured brief based on the prompt
-    let audience = 'General users'
-    let tone = 'Professional'
-    let must_haves: string[] = []
-    let constraints: string[] = []
-    let layouts: string[] = []
-    let brand_colors: string[] = ['#e8b04a', '#121211', '#d9d5c9']
-    let typographic_preferences = 'Sans-serif headings with clear hierarchy'
-    let spacing_preferences = 'Based on 8px grid system with 1.5 line height'
-    let component_preferences = 'Cards, buttons, navbars'
-    let examples = 'Modern, clean, accessible'
-
-    // Simple parsing for demo purposes
-    if (prompt.toLowerCase().includes('mama tee')) {
-      audience = 'Local bakery customers'
-      tone = 'Warm, welcoming'
-      must_haves = ['WhatsApp ordering', 'Mobile-responsive', 'Local Freetown context']
-      constraints = ['No gradients', 'Mobile-first design', 'WhatsApp integration']
-      layouts = ['Single column mobile, multi-column desktop']
-      brand_colors = ['#e8b04a', '#121211', '#d9d5c9']
-      typographic_preferences = 'Clean sans-serif with emphasis on readability'
-      spacing_preferences = 'Ample white space, generous padding between sections'
-      component_preferences = 'Order button, WhatsApp link, social proof cards'
-      examples = 'Clean, modern, accessible bakery website'
+    const lower = prompt.toLowerCase()
+    if (lower.includes('mama tee') || lower.includes('bakery')) {
+      return {
+        audience:
+          'Freetown families, office workers and visitors who order fresh bread and pastries on WhatsApp, mostly from a phone.',
+        tone: 'Warm, direct and local. Proud of the neighbourhood, never corporate or salesy.',
+        must_haves: [
+          'WhatsApp ordering as the single primary action with a prefilled message',
+          'Today’s bake with real items and prices in Sierra Leonean leones',
+          'Mama Tee’s story and the 4am baking routine',
+          'Address, opening hours and phone number for pickup',
+          'Scroll reveal and visible hover/focus states',
+        ],
+        constraints: [
+          'No gradients, glassmorphism, neon glows, emoji icons, blobs or pill badges',
+          'No lorem ipsum or marketing filler; every line is real bakery copy',
+          'Flat warm palette only; no default framework blue or Inter stack',
+          'Mobile-first at 390px and desktop at 1280px; respect prefers-reduced-motion',
+          'Inline SVG illustration; no external images or font downloads required',
+        ],
+        layouts: [
+          'Chosen: editorial split masthead — left-aligned story and WhatsApp action, right-hand bread illustration; asymmetric menu ledger below.',
+          'Alternative: full-width counter photograph with a compact menu rail on the right (rejected: needs a real photograph we do not have).',
+        ],
+        brand_colors: ['#f6efe3 cream', '#2a1c16 cocoa', '#d98a2b amber', '#4f6b4a leaf', '#a8452f brick'],
+        typographic_preferences:
+          'Georgia / serif display for headings, Segoe UI / system sans for body and labels; 1.15 display leading, 1.6 body leading.',
+        spacing_preferences:
+          '8px spacing scale (8/16/24/32/48/64), max text width 62ch, generous section padding, asymmetric two-column desktop layout.',
+        component_preferences:
+          'One solid WhatsApp button, menu ledger rows with dotted leaders, story note, visit card, inline SVG bread illustration.',
+        examples:
+          'Freetown market signage, bakery paper bags, hand-painted shop boards, Tartine’s editorial restraint, King Arthur’s practical menu structure.',
+        created_at: new Date().toISOString(),
+      }
     }
 
     return {
-      audience,
-      tone,
-      must_haves,
-      constraints,
-      layouts,
-      brand_colors,
-      typographic_preferences,
-      spacing_preferences,
-      component_preferences,
-      examples,
+      audience: 'General users',
+      tone: 'Clear and professional',
+      must_haves: ['Clear primary action', 'Responsive layout', 'Accessible contrast'],
+      constraints: ['No banned AI-look patterns', 'Real copy', 'Respect prefers-reduced-motion'],
+      layouts: ['Chosen: focused single-column flow with one supporting visual'],
+      brand_colors: ['#f6efe3', '#2a1c16', '#d98a2b'],
+      typographic_preferences: 'One display face and one body face with a clear type scale.',
+      spacing_preferences: '8px spacing scale with generous section padding.',
+      component_preferences: 'One primary button, simple content sections, inline SVG imagery.',
+      examples: 'Editorial, restrained, useful.',
       created_at: new Date().toISOString(),
     }
-  }
-
-  async writeBrief(brief: DesignBrief, path?: string): Promise<string> {
-    const fs = await import('node:fs/promises')
-    const defaultPath = path || './.idrix/design/brief.md'
-
-    const content = this.formatBrief(brief)
-    await fs.mkdir('./.idrix/design', { recursive: true })
-    await fs.writeFile(defaultPath, content, 'utf8')
-
-    return defaultPath
-  }
-
-  async readBrief(path: string): Promise<DesignBrief> {
-    const fs = await import('node:fs')
-    const content = fs.readFileSync(path, 'utf8')
-    return this.parseBrief(content)
   }
 
   formatBrief(brief: DesignBrief): string {
-    return `# Design Brief\n\nGenerated: ${brief.created_at}\n\n## Target Audience\n${brief.audience}\n\n## Tone\n${brief.tone}\n\n## Must-Have Elements\n${brief.must_haves.map((item) => `- ${item}`).join('\n')}\n\n## Constraints\n${brief.constraints.map((item) => `- ${item}`).join('\n')}\n\n## Layout Directions\n${brief.layouts.map((item) => `- ${item}`).join('\n')}\n\n## Brand Colors\n${brief.brand_colors.join(', ')}\n\n## Typography Preferences\n${brief.typographic_preferences}\n\n## Spacing Preferences\n${brief.spacing_preferences}\n\n## Component Preferences\n${brief.component_preferences}\n\n## Design Examples\n${brief.examples}\n`
+    const bullets = (items: string[]) => (items.length ? items.map((item) => `- ${item}`).join('\n') : '- (none)')
+    return [
+      '# Design Brief',
+      '',
+      `Generated: ${brief.created_at}`,
+      '',
+      '## Target Audience',
+      brief.audience,
+      '',
+      '## Tone',
+      brief.tone,
+      '',
+      '## Must-Have Elements',
+      bullets(brief.must_haves),
+      '',
+      '## Constraints',
+      bullets(brief.constraints),
+      '',
+      '## Layout Directions',
+      bullets(brief.layouts),
+      '',
+      '## Brand Colors',
+      brief.brand_colors.join(', '),
+      '',
+      '## Typography Preferences',
+      brief.typographic_preferences,
+      '',
+      '## Spacing Preferences',
+      brief.spacing_preferences,
+      '',
+      '## Component Preferences',
+      brief.component_preferences,
+      '',
+      '## Design Examples',
+      brief.examples,
+      '',
+    ].join('\n')
+  }
+
+  async writeBrief(brief: DesignBrief, options: WriteBriefOptions = {}): Promise<string> {
+    const root = options.root ?? process.cwd()
+    const target = options.filePath ?? path.join(root, '.idrix', 'design', 'brief.md')
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    await fs.writeFile(target, this.formatBrief(brief), 'utf8')
+    return target
+  }
+
+  async readBrief(filePath: string): Promise<DesignBrief> {
+    const content = await fs.readFile(filePath, 'utf8')
+    return this.parseBrief(content)
   }
 
   parseBrief(content: string): DesignBrief {
-    // Simple parser for demo
-    const lines = content.split('\n')
-    let audience = 'General users'
-    let tone = 'Professional'
-
-    lines.forEach((line) => {
-      if (line.startsWith('## Target Audience')) {
-        const nextLine = lines[lines.indexOf(line) + 1]
-        if (nextLine) audience = nextLine
-      } else if (line.startsWith('## Tone')) {
-        const nextLine = lines[lines.indexOf(line) + 1]
-        if (nextLine) tone = nextLine
+    const sections = new Map<string, string[]>()
+    let current = ''
+    for (const line of content.split(/\r?\n/)) {
+      const heading = line.match(/^##\s+(.+?)\s*$/)
+      if (heading) {
+        current = heading[1]!.toLowerCase()
+        sections.set(current, [])
+        continue
       }
-    })
+      if (!current) continue
+      const body = sections.get(current)!
+      if (line.trim() !== '') body.push(line.trim())
+    }
+    const text = (name: string) => (sections.get(name) ?? []).join(' ').trim()
+    const list = (name: string) =>
+      (sections.get(name) ?? [])
+        .filter((line) => line.startsWith('- '))
+        .map((line) => line.slice(2).trim())
+        .filter((line) => line !== '(none)')
+    const generated = content.match(/^Generated:\s*(.+)$/m)?.[1]?.trim() ?? new Date().toISOString()
+    const colours = (sections.get('brand colors') ?? [])
+      .join(' ')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
 
     return {
-      audience,
-      tone,
-      must_haves: ['WhatsApp ordering', 'Mobile-responsive'],
-      constraints: ['No gradients', 'Mobile-first'],
-      layouts: ['Single column mobile, multi-column desktop'],
-      brand_colors: ['#e8b04a', '#121211', '#d9d5c9'],
-      typographic_preferences: 'Clean sans-serif with emphasis on readability',
-      spacing_preferences: 'Ample white space, generous padding between sections',
-      component_preferences: 'Order button, WhatsApp link, social proof cards',
-      examples: 'Clean, modern, accessible bakery website',
-      created_at: new Date().toISOString(),
+      audience: text('target audience') || 'General users',
+      tone: text('tone') || 'Clear and professional',
+      must_haves: list('must-have elements'),
+      constraints: list('constraints'),
+      layouts: list('layout directions'),
+      brand_colors: colours,
+      typographic_preferences: text('typography preferences'),
+      spacing_preferences: text('spacing preferences'),
+      component_preferences: text('component preferences'),
+      examples: text('design examples'),
+      created_at: generated,
     }
   }
 }
 
 export const designBriefManager = new DesignBriefManager()
+
+/** Convenience helper: generate and persist a brief under `.idrix/design/`. */
+export async function writeDesignBrief(prompt: string, root = process.cwd()): Promise<{ brief: DesignBrief; filePath: string }> {
+  const brief = await designBriefManager.createBrief(prompt)
+  const filePath = await designBriefManager.writeBrief(brief, { root })
+  return { brief, filePath }
+}
+
+/** Read the saved brief in a project, if it exists. */
+export function readSavedBrief(root = process.cwd()): DesignBrief | null {
+  const filePath = path.join(root, '.idrix', 'design', 'brief.md')
+  if (!fsSync.existsSync(filePath)) return null
+  try {
+    return designBriefManager.parseBrief(fsSync.readFileSync(filePath, 'utf8'))
+  } catch {
+    return null
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "status": "pass",
+  "targetLayout": 85,
+  "results": [
+    {
+      "id": "landing-page",
+      "title": "Landing page (desktop)",
+      "fixtureFile": "test/fixtures/images/landing-page.svg",
+      "sourceScreenshot": ".idrix/design/image-to-ui/screenshots/landing-page-source.png",
+      "rebuiltHtml": ".idrix/design/image-to-ui/landing-page.html",
+      "rebuiltScreenshot": ".idrix/design/image-to-ui/screenshots/landing-page-rebuilt.png",
+      "scores": {
+        "layout": 98.1,
+        "colour": 100,
+        "type": 81.1,
+        "spacing": 99.3,
+        "overall": 96.1
+      }
+    },
+    {
+      "id": "menu-page",
+      "title": "Menu page (desktop)",
+      "fixtureFile": "test/fixtures/images/menu-page.svg",
+      "sourceScreenshot": ".idrix/design/image-to-ui/screenshots/menu-page-source.png",
+      "rebuiltHtml": ".idrix/design/image-to-ui/menu-page.html",
+      "rebuiltScreenshot": ".idrix/design/image-to-ui/screenshots/menu-page-rebuilt.png",
+      "scores": {
+        "layout": 98.5,
+        "colour": 100,
+        "type": 76.3,
+        "spacing": 99.5,
+        "overall": 95.6
+      }
+    },
+    {
+      "id": "mobile-order",
+      "title": "Mobile order screen",
+      "fixtureFile": "test/fixtures/images/mobile-order.svg",
+      "sourceScreenshot": ".idrix/design/image-to-ui/screenshots/mobile-order-source.png",
+      "rebuiltHtml": ".idrix/design/image-to-ui/mobile-order.html",
+      "rebuiltScreenshot": ".idrix/design/image-to-ui/screenshots/mobile-order-rebuilt.png",
+      "scores": {
+        "layout": 91.2,
+        "colour": 99.9,
+        "type": 63.3,
+        "spacing": 99.2,
+        "overall": 90
+      }
+    }
+  ]
+}

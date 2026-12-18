@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mama Tee's — Order on WhatsApp</title>
+<style>
+  :root {
+    --bg: #121211;
+    --card: #1e1e24;
+    --border: #2d2d35;
+    --ink: #d9d5c9;
+    --muted: #77746a;
+    --accent: #e8b04a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; background: var(--bg); overflow: hidden; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); }
+  .stage { position: relative; width: 390px; height: 844px; background: var(--bg); overflow: hidden; }
+  .brand { position: absolute; left: 20px; top: 20px; margin: 0; font-size: 24px; line-height: 1.1; font-weight: 700; }
+  .place { position: absolute; right: 20px; top: 27px; margin: 0; font-size: 14px; line-height: 1.1; color: var(--muted); }
+  .card { position: absolute; background: var(--card); border: 1px solid var(--border); }
+  .order-card { left: 20px; top: 70px; width: 350px; height: 50px; border-radius: 8px; }
+  .order-card h2 { position: absolute; left: 14px; top: 7px; margin: 0; font-size: 14px; line-height: 1.2; font-weight: 400; }
+  .order-card p { position: absolute; left: 14px; top: 26px; margin: 0; font-size: 12px; line-height: 1.2; color: var(--muted); }
+  .recent-title { position: absolute; left: 20px; top: 112px; margin: 0; font-size: 18px; line-height: 1.2; font-weight: 600; }
+  .recent { border-radius: 6px; width: 150px; height: 45px; }
+  .recent span { position: absolute; left: 10px; top: 7px; font-size: 12px; line-height: 1.2; }
+  .menu-title { position: absolute; left: 20px; top: 232px; margin: 0; font-size: 18px; line-height: 1.2; font-weight: 600; }
+  .menu-main { left: 20px; top: 280px; width: 150px; height: 180px; border-radius: 8px; }
+  .menu-main h3 { position: absolute; left: 8px; top: 7px; margin: 0; font-size: 14px; line-height: 1.2; font-weight: 400; }
+  .menu-main p { position: absolute; left: 8px; top: 27px; margin: 0; width: 134px; font-size: 12px; line-height: 1.2; color: var(--muted); }
+  .menu-item { left: 20px; width: 150px; height: 45px; border-radius: 6px; }
+  .menu-item h3 { position: absolute; left: 8px; top: 4px; margin: 0; font-size: 14px; line-height: 1.2; font-weight: 400; }
+  .menu-item p { position: absolute; left: 8px; top: 22px; margin: 0; font-size: 12px; line-height: 1.2; color: var(--muted); white-space: nowrap; }
+  .summary-title { position: absolute; left: 20px; top: 562px; margin: 0; font-size: 18px; line-height: 1.2; font-weight: 600; }
+  .summary-card { left: 20px; top: 610px; width: 150px; height: 80px; border-radius: 8px; }
+  .summary-card h3 { position: absolute; left: 8px; top: 7px; margin: 0; width: 210px; font-size: 14px; line-height: 1.2; font-weight: 400; white-space: nowrap; }
+  .summary-card p { position: absolute; left: 8px; top: 29px; margin: 0; font-size: 12px; line-height: 1.2; color: var(--muted); white-space: nowrap; }
+  .total-card { left: 20px; top: 690px; width: 350px; height: 100px; border-radius: 8px; }
+  .total-card h3 { position: absolute; left: 16px; top: 15px; margin: 0; font-size: 16px; line-height: 1.2; font-weight: 400; }
+  .total-card p { position: absolute; left: 16px; top: 37px; margin: 0; font-size: 12px; line-height: 1.2; color: var(--muted); }
+  .rule { position: absolute; left: 20px; top: 820px; width: 350px; height: 1px; background: var(--border); }
+  .footer { position: absolute; left: 20px; top: 828px; margin: 0; font-size: 10px; line-height: 1.2; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="stage" role="img" aria-label="Mama Tee's mobile order screen rebuild">
+  <p class="brand">Mama Tee's</p>
+  <p class="place">Freetown</p>
+  <section class="card order-card">
+    <h2>Order on WhatsApp</h2>
+    <p>Send: "I want 2 loaves"</p>
+  </section>
+  <h2 class="recent-title">Recent Orders</h2>
+  <div class="card recent" style="top:160px"><span>Kofi: 1 loaf</span></div>
+  <div class="card recent" style="top:190px"><span>Aisha: 2 loaves</span></div>
+  <h2 class="menu-title">Menu</h2>
+  <article class="card menu-main">
+    <h3>Bread Loaf</h3>
+    <p>Local ingredients, sourdough</p>
+  </article>
+  <article class="card menu-item" style="top:320px">
+    <h3>Croissant</h3>
+    <p>Butter from local farms</p>
+  </article>
+  <article class="card menu-item" style="top:370px">
+    <h3>Chinchinga Bread</h3>
+    <p>Sugar cane flavor, grilled</p>
+  </article>
+  <h2 class="summary-title">Order Summary</h2>
+  <section class="card summary-card">
+    <h3>2x Bread Loaf @ $5.00 each = $10.00</h3>
+    <p>Delivery to: 12 Wilkinson Rd</p>
+  </section>
+  <section class="card total-card">
+    <h3>Total: $10.00</h3>
+    <p>Order via WhatsApp Pay</p>
+  </section>
+  <div class="rule"></div>
+  <p class="footer">Mama Tee's • +232 76 123 456</p>
+</div>
+</body>
+</html>

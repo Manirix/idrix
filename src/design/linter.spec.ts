@@ -13,7 +13,7 @@ describe('design linter', () => {
     const html = [
       '<style>',
       '.bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }',
-      '.card { background: rgba(255,255,255,0.1); backdrop-filter: blur(20px); border-radius: 1.5rem; }',
+      '.card { background: rgba(255,255,255,0.1); backdrop-filter: blur(20px); border-radius: 1.5rem; box-shadow: 0 10px 25px rgba(0,0,0,0.2); }',
       '</style>',
       '<h3>✨Amazing Feature</h3>',
       '<p>Lorem ipsum dolor sit amet</p>',
