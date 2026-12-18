@@ -27,6 +27,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.148",
     "@ai-sdk/google": "^3.0.155",
     "@ai-sdk/openai-compatible": "^2.0.96",
     "@openrouter/ai-sdk-provider": "^2.10.0",

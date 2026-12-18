@@ -67,6 +67,25 @@ function isRedactableValue(value: string): boolean {
 }
 
 let cachedEnvValues: string[] | null = null
+/** Secrets discovered at runtime (e.g. from the credentials store), never logged. */
+const registeredSecrets = new Set<string>()
+
+/** Register a runtime secret value (API key from credentials) for redaction. */
+export function registerSecretValue(value: string): void {
+  const trimmed = value.trim()
+  if (trimmed !== '' && isRedactableValue(trimmed)) registeredSecrets.add(trimmed)
+}
+
+function allSecretValues(): string[] {
+  const values = new Set<string>(envSecretValues())
+  for (const secret of registeredSecrets) values.add(secret)
+  return [...values].sort((a, b) => b.length - a.length)
+}
+
+/** Drop all registered secrets (used when switching credentials in tests). */
+export function clearRegisteredSecrets(): void {
+  registeredSecrets.clear()
+}
 
 function envSecretValues(): string[] {
   if (cachedEnvValues) return cachedEnvValues
@@ -99,8 +118,8 @@ export function redactSecrets(input: string): string {
   if (input === '') return input
   let out = input
 
-  // 1. Exact known env values.
-  for (const secret of envSecretValues()) {
+  // 1. Exact known env/credential values.
+  for (const secret of allSecretValues()) {
     if (!isRedactableValue(secret)) continue
     out = out.split(secret).join(REDACTED)
   }

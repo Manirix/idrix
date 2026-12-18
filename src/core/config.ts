@@ -24,11 +24,25 @@ import type { GateLevel, PermissionMode } from './permissions.js'
  * the credentials store.
  */
 
+export const providerTypeSchema = z.enum([
+  'openrouter',
+  'google',
+  'openai',
+  'anthropic',
+  'deepseek',
+  'moonshot',
+  'openai-compatible',
+  'ollama',
+  'lmstudio',
+])
+
+export type ProviderType = z.infer<typeof providerTypeSchema>
+
 export const providerSchema = z.object({
-  type: z.enum(['openrouter', 'google', 'openai-compatible', 'openai', 'anthropic', 'ollama']),
+  type: providerTypeSchema,
   apiKeyEnv: z.string().optional(),
   baseURL: z.string().optional(),
-  /** Static key. Discouraged; env var is preferred. Never logged. */
+  /** Static key. Discouraged; env var or credentials store is preferred. Never logged. */
   apiKey: z.string().optional(),
 })
 
@@ -41,6 +55,23 @@ export const roleSchema = z.object({
 
 export type RoleConfig = z.infer<typeof roleSchema>
 
+/**
+ * Per-model capability overrides (PROV-6). Keyed by `provider/model`
+ * (provider is the config key), e.g. `"deepseek/deepseek-chat": { "contextWindow": 64000 }`.
+ * Unset fields fall back to built-in presets, then to safe defaults.
+ */
+export const modelCapabilitiesSchema = z.object({
+  tools: z.boolean().optional(),
+  vision: z.boolean().optional(),
+  streaming: z.boolean().optional(),
+  contextWindow: z.number().int().positive().optional(),
+  inputCostPerMTok: z.number().nonnegative().optional(),
+  outputCostPerMTok: z.number().nonnegative().optional(),
+  free: z.boolean().optional(),
+})
+
+export type ModelCapabilitiesConfig = z.infer<typeof modelCapabilitiesSchema>
+
 export const permissionModeSchema = z.enum(['default', 'acceptEdits', 'plan', 'dontAsk'])
 export const gateLevelSchema = z.enum(['minimal', 'normal', 'strict'])
 
@@ -49,15 +80,31 @@ export const configSchema = z.object({
   roles: z.record(z.string(), roleSchema).default({
     code: { provider: 'openrouter', model: 'openrouter/free' },
     planner: { provider: 'openrouter', model: 'openrouter/free' },
+    vision: { provider: 'openrouter', model: 'openrouter/free' },
     fast: { provider: 'openrouter', model: 'openrouter/free' },
   }),
+  /** Per-model capability and pricing overrides (PROV-6, PROV-7). */
+  models: z.record(z.string(), modelCapabilitiesSchema).default({}),
+  /**
+   * Ordered fallback chain for roles (PROV-4): role names (e.g. "fast") or
+   * "provider/model" strings. Used after the primary role model is throttled.
+   */
   fallback: z.array(z.string()).default([]),
   limits: z
     .object({
       maxStepsPerTurn: z.number().int().positive().default(40),
       tokenBudgetPerTask: z.number().int().positive().default(400_000),
+      /** Fraction of a model's context window that triggers auto-compaction (CORE-5). */
+      autoCompactAt: z.number().min(0.1).max(0.95).default(0.8),
+      /** Tokens kept free for the response; also caps the auto-compaction threshold. */
+      contextReserveTokens: z.number().int().nonnegative().default(2048),
     })
-    .default({ maxStepsPerTurn: 40, tokenBudgetPerTask: 400_000 }),
+    .default({
+      maxStepsPerTurn: 40,
+      tokenBudgetPerTask: 400_000,
+      autoCompactAt: 0.8,
+      contextReserveTokens: 2048,
+    }),
   permissions: z
     .object({
       allow: z.array(z.string()).default([]),
@@ -222,18 +269,4 @@ export function effectivePermissionMode(
 /** Resolve gate level with a fallback for partial configs. */
 export function effectiveGates(gates: GateLevel | undefined): GateLevel {
   return gates ?? 'normal'
-}
-
-/**
- * Resolve an API key for a provider.
- * Order: explicit config value → environment variable named by `apiKeyEnv`.
- * Returns undefined when no key is available (local providers may not need one).
- */
-export function resolveApiKey(provider: ProviderConfig): string | undefined {
-  if (provider.apiKey) return provider.apiKey
-  if (provider.apiKeyEnv) {
-    const fromEnv = process.env[provider.apiKeyEnv]
-    if (fromEnv && fromEnv.trim() !== '') return fromEnv.trim()
-  }
-  return undefined
 }
