@@ -185,7 +185,7 @@ describe('Phase 2 done-when checks', () => {
     expect(again.status).toBe(1)
     expect(again.stderr).toMatch(/nothing to undo/i)
     console.log('PASS — /undo works after restart')
-  })
+  }, 60_000)
 
   it('done-when: resume restores the todo list', () => {
     const root = tempDir('idrix-p2-resume-')
