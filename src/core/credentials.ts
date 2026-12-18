@@ -79,7 +79,7 @@ export function setCredential(
   }
   if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = credentialsPath(home)
-  writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, 'utf8', { mode: 0o600 })
   try {
     chmodSync(path, 0o600)
   } catch {
@@ -95,7 +95,9 @@ export function removeCredential(providerName: string, home: string = globalDir(
   const providers = { ...current }
   delete providers[providerName]
   const path = credentialsPath(home)
-  writeFileAtomic(path, `${JSON.stringify({ version: 1, providers }, null, 2)}\n`, 'utf8')
+  writeFileAtomic(path, `${JSON.stringify({ version: 1, providers }, null, 2)}\n`, 'utf8', {
+    mode: 0o600,
+  })
   try {
     chmodSync(path, 0o600)
   } catch {

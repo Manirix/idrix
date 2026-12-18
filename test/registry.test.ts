@@ -20,6 +20,7 @@ afterEach(() => {
   if (originalHome === undefined) delete process.env.IDRIX_HOME
   else process.env.IDRIX_HOME = originalHome
   delete process.env.OPENAI_ROLE_TEST_KEY
+  delete process.env.DEEPSEEK_API_KEY
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -78,6 +79,14 @@ describe('provider registry (PROV-1)', () => {
     process.env.IDRIX_HOME = home
     setCredential('deepseek', 'sk-deepseek-secret-1234567890', home)
     expect(createModel(cfg, 'deepseek', 'deepseek-chat').providerName).toBe('deepseek')
+  })
+
+  it('uses the provider type default env var when config omits apiKeyEnv', () => {
+    const cfg = configSchema.parse({ providers: { deepseek: { type: 'deepseek' } } })
+    process.env.DEEPSEEK_API_KEY = 'sk-default-env-secret-1234567890'
+    expect(createModel(cfg, 'deepseek', 'deepseek-chat').providerName).toBe('deepseek')
+    delete process.env.DEEPSEEK_API_KEY
+    expect(() => createModel(cfg, 'deepseek', 'deepseek-chat')).toThrow(/DEEPSEEK_API_KEY/)
   })
 
   it('throws UnknownProviderError with configured names', () => {

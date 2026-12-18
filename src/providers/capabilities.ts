@@ -70,12 +70,13 @@ export function resolveModelCapabilities(
 
 /**
  * Reject a model that cannot do what the current turn requires, with a clear
- * message (PROV-6 graceful degradation). Plain chat without tools/images is
- * not blocked here; the agent always needs tool calling unless configured off.
+ * message (PROV-6 graceful degradation). Idrix's agent loop requires tool
+ * calling and streaming; image turns also require vision. Non-tool models are
+ * rejected clearly instead of silently using a text-only protocol.
  */
 export function assertModelCapabilities(
   capabilities: ModelCapabilities,
-  requirements: { tools?: boolean; vision?: boolean },
+  requirements: { tools?: boolean; vision?: boolean; streaming?: boolean },
   modelLabel: string,
 ): void {
   if (requirements.tools && !capabilities.tools) {
@@ -86,6 +87,11 @@ export function assertModelCapabilities(
   if (requirements.vision && !capabilities.vision) {
     throw new ModelCapabilityError(
       `Model "${modelLabel}" does not support image input. Configure roles.vision with a vision-capable model or override models["${modelLabel}"].vision=true.`,
+    )
+  }
+  if (requirements.streaming && !capabilities.streaming) {
+    throw new ModelCapabilityError(
+      `Model "${modelLabel}" is configured as non-streaming, which Idrix's agent loop does not support. Choose a streaming-capable model or set models["${modelLabel}"].streaming=true if this is a misconfiguration.`,
     )
   }
 }

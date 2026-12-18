@@ -56,9 +56,13 @@ export function createModel(
   if (!provider) {
     throw new UnknownProviderError(providerName, Object.keys(config.providers))
   }
-  const apiKey = resolveApiKey(provider, providerName)
   const info = providerTypeInfo(provider.type)
-  if (info.requiresKey && !apiKey) throw new MissingApiKeyError(providerName, provider.apiKeyEnv)
+  const apiKeyEnv = provider.apiKeyEnv?.trim() || info.defaultApiKeyEnv
+  const apiKey = resolveApiKey(
+    apiKeyEnv !== provider.apiKeyEnv ? { ...provider, apiKeyEnv } : provider,
+    providerName,
+  )
+  if (info.requiresKey && !apiKey) throw new MissingApiKeyError(providerName, apiKeyEnv)
 
   const capabilities = resolveModelCapabilities(config, providerName, modelId)
   const baseURL = provider.baseURL ?? info.defaultBaseUrl

@@ -86,6 +86,13 @@ describe('model capabilities (PROV-6)', () => {
     expect(() =>
       assertModelCapabilities({ ...caps, tools: true }, { tools: true, vision: true }, 'local/x'),
     ).toThrow(/does not support image input/i)
+    expect(() =>
+      assertModelCapabilities(
+        { ...caps, tools: true, streaming: false },
+        { tools: true, streaming: true },
+        'local/x',
+      ),
+    ).toThrow(/non-streaming/i)
     expect(() => assertModelCapabilities(caps, { tools: false }, 'local/text-only')).not.toThrow()
   })
 })

@@ -26,6 +26,8 @@ export interface AtomicWriteOptions {
    * tests can assert the target stays intact and the temp file is cleaned up.
    */
   beforeRename?: (tmpPath: string) => void
+  /** POSIX file mode for the temp file itself (e.g. 0o600 for credentials). */
+  mode?: number
 }
 
 export function writeFileAtomic(
@@ -44,7 +46,7 @@ export function writeFileAtomic(
   try {
     let fd: number | undefined
     try {
-      fd = openSync(tmp, 'wx')
+      fd = openSync(tmp, 'wx', options?.mode ?? 0o666)
       writeFileSync(fd, content, { encoding })
       // Flush to disk before the rename so a crash cannot leave a truncated file.
       try {
